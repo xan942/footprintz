@@ -41,3 +41,19 @@ output "pachinko_deploy_role_arn" {                                             
   description = "Role the pachinko repo's workflow assumes (its secret AWS_DEPLOY_ROLE_ARN)" # what it is and where it goes
   value       = aws_iam_role.pachinko_deploy.arn                                             # the role's full AWS name (ARN)
 }                                                                                            # end of the output
+
+output "instance_id" {                                                       # origin instance ID
+  description = "Origin server instance ID (aws ssm start-session --target)" # output description
+  value       = aws_instance.origin.id                                       # i-…
+}                                                                            # end of the output
+
+output "elastic_ip" {                                                                     # origin public IPv4
+  description = "Origin server public IPv4 (footprintz-certbot token's Client IP filter)" # output description
+  value       = aws_eip.origin.public_ip                                                  # the Elastic IP
+}                                                                                         # end of the output
+
+output "origin_secret" {                                    # X-Origin-Verify value
+  description = "X-Origin-Verify value for the nginx vhost" # output description
+  value       = random_password.origin_secret.result        # the secret
+  sensitive   = true                                        # hidden in plan/apply output; read with output -raw
+}                                                           # end of the output

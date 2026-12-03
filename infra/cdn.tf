@@ -81,6 +81,15 @@ data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" { # look up
   name = "Managed-AllViewerExceptHostHeader"                           # by its name
 }                                                                      # end of the lookup
 
+# ── Origin secret ────────────────────────────────────────────────────────
+
+# Sent by CloudFront as X-Origin-Verify on every request to the EC2 origin; nginx rejects
+# requests without it. Stored only in state; read with: tofu output -raw origin_secret
+resource "random_password" "origin_secret" { # generated once, kept in state
+  length  = 48                               # characters
+  special = false                            # alphanumeric only (header- and nginx-safe)
+}                                            # end of the secret
+
 # ── Distribution ─────────────────────────────────────────────────────────
 
 resource "aws_cloudfront_origin_access_control" "site" {
@@ -126,6 +135,23 @@ resource "aws_cloudfront_distribution" "site" {
       origin_ssl_protocols   = ["TLSv1.2"]  # TLS 1.2 or newer
     }                                       # end of the origin settings
   }                                         # end of the API origin
+
+  origin {                               # the EC2 origin (compute.tf)
+    origin_id   = "ec2-origin"           # referenced by the /signals/* behaviour
+    domain_name = "origin.${var.domain}" # DNS name from dns.tf; must match the origin's TLS certificate
+
+    custom_header {                                # header added to every origin request
+      name  = "X-Origin-Verify"                    # checked by nginx
+      value = random_password.origin_secret.result # the secret above
+    }                                              # end of the header
+
+    custom_origin_config {                  # custom (non-S3) origin
+      http_port              = 80           # required field, unused
+      https_port             = 443          # origin HTTPS port
+      origin_protocol_policy = "https-only" # HTTPS to the origin only
+      origin_ssl_protocols   = ["TLSv1.2"]  # minimum TLS version to the origin
+    }                                       # end of the origin settings
+  }                                         # end of the EC2 origin
 
   default_cache_behavior {
     target_origin_id       = "s3-site"
@@ -176,6 +202,22 @@ resource "aws_cloudfront_distribution" "site" {
       function_arn = aws_cloudfront_function.security_headers.arn # same function as the pages (skipped for 4xx/5xx)
     }                                                             # end of the function
   }                                                               # end of the /api/* behaviour
+
+  ordered_cache_behavior {                                                                         # /signals/* → the EC2 origin
+    path_pattern             = "/signals/*"                                                        # paths under /signals/
+    target_origin_id         = "ec2-origin"                                                        # the EC2 origin above
+    viewer_protocol_policy   = "https-only"                                                        # reject plain HTTP
+    allowed_methods          = ["GET", "HEAD"]                                                     # read-only methods
+    cached_methods           = ["GET", "HEAD"]                                                     # required field
+    compress                 = false                                                               # CachingDisabled doesn't allow compression
+    cache_policy_id          = data.aws_cloudfront_cache_policy.caching_disabled.id                # no caching: responses are per viewer
+    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id # forward viewer headers; Host becomes the origin's name
+
+    function_association {                                        # viewer-response function
+      event_type   = "viewer-response"                            # runs on responses to the viewer
+      function_arn = aws_cloudfront_function.security_headers.arn # adds the security headers
+    }                                                             # end of the function
+  }                                                               # end of the /signals/* behaviour
 
   # The bucket can't be listed, so a missing file is a 403: serve /404.html as a real 404.
   custom_error_response {

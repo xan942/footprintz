@@ -58,3 +58,14 @@ resource "cloudflare_dns_record" "www" {
   proxied = false
   comment = "www → CloudFront, redirected to the apex (OpenTofu)"
 }
+
+# origin → the EC2 Elastic IP. CloudFront connects to the origin by this name.
+resource "cloudflare_dns_record" "origin" {                                          # A record
+  zone_id = data.cloudflare_zone.site.id                                             # the zone
+  name    = "origin.${var.domain}"                                                   # origin.footprintz.fyi
+  type    = "A"                                                                      # IPv4 address record
+  content = aws_eip.origin.public_ip                                                 # Elastic IP from compute.tf
+  ttl     = 1                                                                        # 1 = automatic
+  proxied = false                                                                    # DNS-only, not proxied by Cloudflare
+  comment = "Origin server (EC2 Elastic IP), reached only via CloudFront (OpenTofu)" # Cloudflare record note
+}                                                                                    # end of the record
