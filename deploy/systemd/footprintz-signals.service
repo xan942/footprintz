@@ -1,0 +1,88 @@
+# Footprintz signals API, installed as /etc/systemd/system/footprintz-signals.service
+# systemd allows no comments at the end of a line, so each comment sits above its setting.
+
+[Unit]
+# name shown in systemctl status
+Description=Footprintz signals API (127.0.0.1:8081, behind nginx)
+# start once networking is up
+After=network.target
+
+[Service]
+# the binary
+ExecStart=/usr/local/bin/footprintz-signals
+# restart it if it crashes, after 2 s
+Restart=on-failure
+RestartSec=2
+
+# Identity: a throwaway user created at start, with no home, no login and no root
+DynamicUser=yes
+# can never gain privileges (no setuid tricks)
+NoNewPrivileges=yes
+# no Linux capabilities at all, and none handed in
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Filesystem
+# the whole OS is read-only to it
+ProtectSystem=strict
+# /home, /root and /run/user are invisible
+ProtectHome=yes
+# its own empty /tmp
+PrivateTmp=yes
+# no hardware devices, only /dev/null and friends
+PrivateDevices=yes
+# any file it did create would be private
+UMask=0077
+
+# Kernel and system: no changes to anything outside itself
+# /proc/sys and /sys read-only
+ProtectKernelTunables=yes
+# can't load kernel modules
+ProtectKernelModules=yes
+# can't read the kernel log
+ProtectKernelLogs=yes
+# can't change cgroups
+ProtectControlGroups=yes
+# can't change the clock
+ProtectClock=yes
+# can't change the hostname
+ProtectHostname=yes
+# other processes are invisible in /proc, which shows process info only
+ProtectProc=invisible
+ProcSubset=pid
+# can't create containers or namespaces
+RestrictNamespaces=yes
+# no realtime scheduling
+RestrictRealtime=yes
+# can't create setuid files
+RestrictSUIDSGID=yes
+# can't switch execution mode
+LockPersonality=yes
+# no writable-and-executable memory (blocks injected code)
+MemoryDenyWriteExecute=yes
+
+# System calls: only what a normal service needs
+# only native (arm64) system calls
+SystemCallArchitectures=native
+# the standard service set, minus privileged calls
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# a blocked call returns "permission denied" instead of killing the process
+SystemCallErrorNumber=EPERM
+
+# Network: answer nginx on loopback, talk to nothing else
+# IP sockets and the journal's local socket only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# block every address except 127.0.0.1 and ::1
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+# Resources: a ceiling so a fault can't starve nginx or the SSM agent
+# 64 MB of memory at most
+MemoryMax=64M
+# 64 threads at most
+TasksMax=64
+
+[Install]
+# start at boot
+WantedBy=multi-user.target

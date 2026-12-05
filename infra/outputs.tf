@@ -57,3 +57,8 @@ output "origin_secret" {                                    # X-Origin-Verify va
   value       = random_password.origin_secret.result        # the secret
   sensitive   = true                                        # hidden in plan/apply output; read with output -raw
 }                                                           # end of the output
+
+output "builds_bucket" {                                            # private builds bucket
+  description = "S3 bucket the origin server downloads builds from" # output description
+  value       = aws_s3_bucket.builds.bucket                         # footprintz-origin-builds-…
+}                                                                   # end of the output
