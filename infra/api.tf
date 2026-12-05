@@ -5,7 +5,7 @@
 
 locals {                       # values used more than once in this file
   api_name  = "footprintz-api" # the function's name, also part of its log group name
-  max_score = 1000000          # highest score POST /api/scores accepts; placeholder until Pachinko's scoring is set
+  max_score = 1000000          # highest score POST /api/scores accepts (Pachinko's cap, decided 2026-11-21)
 }                              # end of the values
 
 # ── Table ────────────────────────────────────────────────────────────────────────

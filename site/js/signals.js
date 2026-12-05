@@ -657,13 +657,17 @@ async function readAudio() {
 
 const LIVE_HOST = "footprintz.fyi";
 
-// Fetches url and returns the address it answers with, or null (error, timeout,
-// a 404 from the dev server, or anything that isn't an IPv4/IPv6 address)
+// fetchAddress's answer when its time limit runs out; it can never be a real address
+const TIMED_OUT = "timed out";
+
+// Fetches url and returns the address it answers with, TIMED_OUT when it takes
+// longer than 5 s, or null (error, a 404 from the dev server, or anything that
+// isn't an IPv4/IPv6 address)
 async function fetchAddress(url) {
     const controller = new AbortController();
     const timer = setTimeout(function () {
-        controller.abort();                                     // give up after 2 s
-    }, 2000);
+        controller.abort();                                     // give up after 5 s (Tor needs more than 2)
+    }, 5000);
     try {
         const response = await fetch(url, { cache: "no-store", signal: controller.signal });
         const text = (await response.text()).trim();
@@ -673,6 +677,9 @@ async function fetchAddress(url) {
         }
         return null;
     } catch (error) {
+        if (controller.signal.aborted) {
+            return TIMED_OUT;                                   // only our timer aborts, so this means too slow
+        }
         return null;
     } finally {
         clearTimeout(timer);
@@ -683,6 +690,9 @@ async function fetchAddress(url) {
 // Browsers prefer IPv6 when the network has it, so an IPv4 answer means it has none.
 async function readIpv6() {
     const address = await fetchAddress("/ip");
+    if (address === TIMED_OUT) {
+        return signal(null, "visible", "Timed out after 5 s: a slow connection, VPN or Tor can take longer.");
+    }
     if (address === null) {
         return signal(null, "pending", "Shown on the live site.");
     }
@@ -699,6 +709,9 @@ async function readIpv4() {
         return signal(null, "pending", "Shown on the live site.");  // dev server: no ipv4 host
     }
     const address = await fetchAddress("https://ipv4." + LIVE_HOST + "/ip");
+    if (address === TIMED_OUT) {
+        return signal(null, "visible", "Timed out after 5 s: a slow connection, VPN or Tor can take longer.");
+    }
     if (address === null) {
         return signal(null, "visible", "Couldn't connect over IPv4, so your network may be IPv6-only.");
     }
@@ -709,8 +722,8 @@ async function readIpv4() {
 
 // Reads every signal. The quick ones run first; the slow ones then run at the same
 // time, so the wait is the slowest one rather than all of them added up. That is
-// usually about 1 s, but up to about 4 s if both ad-blocker files hit their
-// 2 s limit (that check loads them one after the other).
+// usually about 1 s, but up to about 5 s if an IP lookup hits its 5 s limit
+// (the ad-blocker check's own worst case is about 4 s: two files, 2 s each).
 export async function collectSignals() {
     const ua = navigator.userAgent;
     const browser = readBrowser(ua);
