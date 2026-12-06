@@ -55,6 +55,11 @@ const LEAF_GLYPHS = {
 
 const PETAL_GLYPHS = ["*", "#", "%", "o", "0", "+"]; // not "@": that marks the centre
 
+// Pot, drawn straight from the server signals (not hashed into the genome).
+// TLS version -> rim glyph; network kind -> soil glyph on the rim; IPv6 -> rounded pot
+const RIM_GLYPHS = { "TLSv1.3": "=", "TLSv1.2": "-" };   // any other version, or none, keeps "="
+const SOIL_GLYPHS = { isp: ".", hosting: "#", tor: "~" };
+
 // ── Traits ───────────────────────────────────────────────────────────────
 
 // More cores -> more stems
@@ -114,7 +119,8 @@ export function makeTraits(signals, genome) {
         leaves: LEAF_GLYPHS[gpuName],
         petal: pick(PETAL_GLYPHS, random),
         leanBias: leanBias,
-        heightScale: 0.85 + random() * 0.15         // 0.85 to 1.0 of the rule's height
+        heightScale: 0.85 + random() * 0.15,        // 0.85 to 1.0 of the rule's height
+        pot: signals.pot                            // server values for the pot, or null for the plain pot
     };
 }
 
@@ -134,17 +140,38 @@ export function growPlant(traits, visibleLines, totalLines, seed) {
         }
     }
 
-    // the pot is plain for now; Phase 7's server signals will shape it
+    // The pot. With no server answer it's the plain one: a "=" rim over "\___/".
+    // With one, the rim shows the TLS version, a row of soil on top shows the network
+    // kind, and an IPv6 connection adds a row of rounded sides "(   )" under the rim.
     const middle = Math.floor(WIDTH / 2);
     const rimY = HEIGHT - 3;
+    const pot = traits.pot;
+    let rim = "=";
+    if (pot !== null && RIM_GLYPHS[pot.tls] !== undefined) {
+        rim = RIM_GLYPHS[pot.tls];
+    }
     for (let x = middle - 7; x <= middle + 7; x++) {
-        write(x, rimY, "=", POT);
+        write(x, rimY, rim, POT);
     }
-    write(middle - 6, rimY + 1, "\\", POT);
+    let baseY = rimY + 1;                           // the row with "\___/"
+    if (pot !== null && pot.ipVersion === 6) {
+        write(middle - 7, rimY + 1, "(", POT);
+        for (let x = middle - 6; x <= middle + 6; x++) {
+            write(x, rimY + 1, " ", POT);           // blank in ASCII; the pixel view fills the pot's inside
+        }
+        write(middle + 7, rimY + 1, ")", POT);
+        baseY = rimY + 2;                           // the grid's last row
+    }
+    write(middle - 6, baseY, "\\", POT);
     for (let x = middle - 5; x <= middle + 5; x++) {
-        write(x, rimY + 1, "_", POT);
+        write(x, baseY, "_", POT);
     }
-    write(middle + 6, rimY + 1, "/", POT);
+    write(middle + 6, baseY, "/", POT);
+    if (pot !== null && SOIL_GLYPHS[pot.kind] !== undefined) {
+        for (let x = middle - 6; x <= middle + 6; x += 2) {
+            write(x, rimY - 1, SOIL_GLYPHS[pot.kind], POT);  // every other cell; stems grow up through it
+        }
+    }
 
     // Bloom size follows the share of visible lines, so adding lines to the report
     // doesn't make every flower bigger. The cut-offs are the ones the first 11-line

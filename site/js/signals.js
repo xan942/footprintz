@@ -1,8 +1,9 @@
 // signals.js — collects the browser signals that feed the genome (seed.js)
 // and the "What they can see" report (report.js).
 // Runs only when the visitor clicks Generate. Nothing is sent anywhere: the only
-// requests go to our own site (the ad-blocker check's two empty files, and /ip on
-// footprintz.fyi and ipv4.footprintz.fyi, which answer with the visitor's address)
+// requests go to our own site (the ad-blocker check's two empty files; /ip on
+// footprintz.fyi and ipv4.footprintz.fyi, which answer with the visitor's address;
+// and /signals/v1, which answers with what the network side of the visit shows)
 // and carry no results.
 // No reader here may trigger a permission prompt.
 //
@@ -11,8 +12,8 @@
 //   value: what the browser reported (null when hidden)
 //   state: "visible" | "hidden" | "spoofed" | "pending"
 //   clue:  one sentence explaining a hidden, spoofed or pending state (null when visible)
-//   "pending" marks a line with nothing to show yet: only the IP lines, when /ip
-//   can't be checked (the local dev server, or a network failure).
+//   "pending" marks a line with nothing to show yet: the IP and server lines, when
+//   /ip or /signals/v1 can't be checked (the local dev server, a failure or a timeout).
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -718,11 +719,156 @@ async function readIpv4() {
     return signal(address, "visible", null);
 }
 
+// ── Server signals ───────────────────────────────────────────────────────
+// /signals/v1 answers with what CloudFront saw of this visit: the network (AS number,
+// name, and whether it's a Tor exit, a hosting network or an ordinary ISP), the
+// location guess from the IP address, and the TLS and HTTP versions. Like the IP
+// lines, these stay out of the genome: they change when the visitor changes network.
+// They shape the pot instead (art.js).
+
+const KINDS = ["isp", "hosting", "tor"];                       // the network kinds the API can send
+const TLS_VERSIONS = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"]; // the TLS versions it can send
+const HTTP_VERSIONS = ["1.0", "1.1", "2.0", "3.0"];             // the HTTP versions it can send
+
+// Fetches /signals/v1 and returns its JSON object, TIMED_OUT after 5 s, or null
+// (error, a 404 from the dev server, or anything that isn't a JSON object)
+async function fetchServer() {
+    const controller = new AbortController();
+    const timer = setTimeout(function () {
+        controller.abort();                                     // the same 5 s limit as the IP lines
+    }, 5000);
+    try {
+        const response = await fetch("/signals/v1", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) {
+            return null;
+        }
+        const data = await response.json();
+        if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+            return data;
+        }
+        return null;
+    } catch (error) {
+        if (controller.signal.aborted) {
+            return TIMED_OUT;                                   // only our timer aborts, so this means too slow
+        }
+        return null;                                            // network error, or the body wasn't JSON
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// A short piece of text from the answer, or null if it's missing, empty, too long or not text
+function serverText(value, max) {
+    if (typeof value === "string" && value.length > 0 && value.length <= max) {
+        return value;
+    }
+    return null;
+}
+
+// value if it's one of the allowed choices, otherwise null
+function oneOf(value, allowed) {
+    if (allowed.includes(value)) {
+        return value;
+    }
+    return null;
+}
+
+// The network: { asn, name, kind }, or null if the answer has no usable AS number
+function serverNetwork(data) {
+    const network = data.network;
+    if (typeof network !== "object" || network === null) {
+        return null;
+    }
+    // AS numbers are whole numbers from 1 to 4294967295 (32 bits)
+    if (!Number.isInteger(network.asn) || network.asn < 1 || network.asn > 4294967295) {
+        return null;
+    }
+    return {
+        asn: network.asn,
+        name: serverText(network.name, 100),                    // null when the name list doesn't have it
+        kind: oneOf(network.kind, KINDS)                        // null when the server couldn't tell
+    };
+}
+
+// The location guess: { country, region, city, postal }, or null if every part is missing
+function serverLocation(data) {
+    const place = data.location;
+    if (typeof place !== "object" || place === null) {
+        return null;
+    }
+    const value = {
+        country: serverText(place.country, 2),
+        region: serverText(place.region, 3),
+        city: serverText(place.city, 64),
+        postal: serverText(place.postal, 12)
+    };
+    if (value.country === null && value.region === null && value.city === null && value.postal === null) {
+        return null;
+    }
+    return value;
+}
+
+// The connection: { tls, cipher, http }, or null if every part is missing
+function serverConnection(data) {
+    let tls = null;
+    let cipher = null;
+    if (typeof data.tls === "object" && data.tls !== null) {
+        tls = oneOf(data.tls.version, TLS_VERSIONS);
+        cipher = serverText(data.tls.cipher, 64);
+    }
+    const http = oneOf(data.http, HTTP_VERSIONS);
+    if (tls === null && cipher === null && http === null) {
+        return null;
+    }
+    return { tls: tls, cipher: cipher, http: http };
+}
+
+// Reads /signals/v1 into the three report lines, plus the values the pot is drawn
+// from (pot is null when there's no answer, so the pot stays plain).
+async function readServer() {
+    let data = null;
+    if (location.hostname === LIVE_HOST) {
+        data = await fetchServer();                             // the dev server has no API, so it isn't asked
+    }
+    if (data === null || data === TIMED_OUT) {
+        let clue = "Shown on the live site.";
+        if (data === TIMED_OUT) {
+            clue = "Timed out after 5 s: a slow connection, VPN or Tor can take longer.";
+        }
+        const pending = signal(null, "pending", clue);
+        return { network: pending, location: pending, connection: pending, pot: null };
+    }
+
+    const network = serverNetwork(data);
+    const place = serverLocation(data);
+    const connection = serverConnection(data);
+    let ipVersion = null;
+    if (data.ipVersion === 4 || data.ipVersion === 6) {
+        ipVersion = data.ipVersion;
+    }
+    let tls = null;
+    if (connection !== null) {
+        tls = connection.tls;
+    }
+    let kind = null;
+    if (network !== null) {
+        kind = network.kind;
+    }
+
+    // a missing part is still visible: the server answered, it just had nothing for that line
+    return {
+        network: signal(network, "visible", null),
+        location: signal(place, "visible", null),
+        connection: signal(connection, "visible", null),
+        pot: { ipVersion: ipVersion, tls: tls, kind: kind }
+    };
+}
+
 // ── Entry point ──────────────────────────────────────────────────────────
 
 // Reads every signal. The quick ones run first; the slow ones then run at the same
 // time, so the wait is the slowest one rather than all of them added up. That is
-// usually about 1 s, but up to about 5 s if an IP lookup hits its 5 s limit
+// usually about 1 s, but up to about 5 s if an IP lookup or the server signals hit their 5 s limit
 // (the ad-blocker check's own worst case is about 4 s: two files, 2 s each).
 export async function collectSignals() {
     const ua = navigator.userAgent;
@@ -730,9 +876,11 @@ export async function collectSignals() {
     const timezone = readTimezone();
     const rfp = looksLikeResistFingerprinting(browser.value, timezone.value);
 
-    // Promise.all waits for all seven, and its results keep this order
+    // Promise.all waits for all eight, and its results keep this order
     const slow = await Promise.all([readAdBlocker(), readCanvas(rfp), readWebRtc(),
-                                    readSpeechVoices(), readAudio(), readIpv4(), readIpv6()]);
+                                    readSpeechVoices(), readAudio(), readIpv4(), readIpv6(),
+                                    readServer()]);
+    const server = slow[7];
 
     return {
         ipv4: slow[5],
@@ -753,6 +901,10 @@ export async function collectSignals() {
         speechVoices: slow[3],
         colour: readColour(rfp),
         pointer: readPointer(rfp),
-        audio: slow[4]
+        audio: slow[4],
+        network: server.network,
+        location: server.location,
+        connection: server.connection,
+        pot: server.pot                 // not a report line: the values the pot is drawn from
     };
 }

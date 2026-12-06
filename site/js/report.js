@@ -173,7 +173,124 @@ function pointerText(value) {
     return text;
 }
 
-// The fixed list of 18 lines, in page order. Lines are grouped by observer, so a new
+// ── Server lines ─────────────────────────────────────────────────────────
+// Network, rough location and connection come from /signals/v1 (see readServer in
+// signals.js). When the server answered but had nothing for a line, it reads "unknown":
+// visible, with no phrase and no fix, like an IP line reading "none".
+
+// What each network kind means, shown as the Network line's clue. The hosting check
+// uses bgp.tools' list, so its clue credits them (their terms ask for credit where the
+// data is shown); "isp" means neither list matched, so it credits them too.
+const KIND_TEXT = {
+    isp: { tag: "", clue: "Not on the hosting or Tor lists, so it looks like a home or mobile provider. Hosting list from bgp.tools." },
+    hosting: { tag: ", hosting network", clue: "A hosting or cloud network: likely a VPN, proxy or server. Hosting list from bgp.tools." },
+    tor: { tag: ", Tor exit", clue: "Your traffic leaves the Tor network here, so sites see Tor rather than you. From Tor's public relay list." }
+};
+
+// "T-Mobile USA, Inc. (AS21928)", plus ", hosting network" or ", Tor exit"
+function networkLine(reading) {
+    if (reading.state !== "visible" || reading.value === null) {
+        return unknownLine("network", "Network", "Advertisers", reading);
+    }
+    const value = reading.value;
+    let text = "AS" + value.asn;                     // an unlisted network shows its number alone
+    if (value.name !== null) {
+        text = value.name + " (AS" + value.asn + ")";
+    }
+    let clue = null;
+    let phrase = "your network provider";
+    if (value.kind !== null) {
+        text += KIND_TEXT[value.kind].tag;
+        clue = KIND_TEXT[value.kind].clue;
+        if (value.kind === "tor") {
+            phrase = "that you connect through a Tor exit";
+        } else if (value.kind === "hosting") {
+            phrase = "that you connect through a hosting network";
+        }
+    }
+    const item = line("network", "Network", "Advertisers", reading, text, phrase);
+    item.clue = clue;
+    return item;
+}
+
+// Country codes as names in English, e.g. "US" -> "United States"; the code itself if the browser can't
+function countryName(code) {
+    try {
+        return new Intl.DisplayNames(["en"], { type: "region" }).of(code);
+    } catch (error) {
+        return code;
+    }
+}
+
+// "Pacoima, CA, United States 91331": whichever parts CloudFront gave, most specific first
+function locationLine(reading) {
+    if (reading.state !== "visible" || reading.value === null) {
+        return unknownLine("location", "Rough location", "Advertisers", reading);
+    }
+    const value = reading.value;
+    const parts = [];
+    if (value.city !== null) {
+        parts.push(value.city);
+    }
+    if (value.region !== null) {
+        parts.push(value.region);
+    }
+    if (value.country !== null) {
+        parts.push(countryName(value.country));
+    }
+    let text = parts.join(", ");
+    if (value.postal !== null) {
+        if (text !== "") {
+            text += " ";                             // the postal code follows the place, as on an address
+        }
+        text += value.postal;
+    }
+    const item = line("location", "Rough location", "Advertisers", reading, text, "where your address places you");
+    item.clue = "A guess from your IP address. Mobile carriers and VPNs often put it in the wrong place.";
+    return item;
+}
+
+// Cipher names as people write them; anything else is shown as the server sent it
+const CIPHER_NAMES = {
+    TLS_AES_128_GCM_SHA256: "AES-128-GCM",
+    TLS_AES_256_GCM_SHA384: "AES-256-GCM",
+    TLS_CHACHA20_POLY1305_SHA256: "ChaCha20-Poly1305"
+};
+
+const HTTP_NAMES = { "1.0": "HTTP/1.0", "1.1": "HTTP/1.1", "2.0": "HTTP/2", "3.0": "HTTP/3" };
+
+// TLS versions older than 1.2, which current browsers no longer offer
+const OLD_TLS = ["TLSv1", "TLSv1.1"];
+
+// "TLS 1.3, AES-128-GCM, HTTP/2"
+function connectionLine(reading) {
+    if (reading.state !== "visible" || reading.value === null) {
+        return unknownLine("connection", "TLS + HTTP", "Attackers and bots", reading);
+    }
+    const value = reading.value;
+    const parts = [];
+    if (value.tls !== null) {
+        parts.push(value.tls.replace("TLSv", "TLS "));  // "TLSv1.3" -> "TLS 1.3"
+    }
+    if (value.cipher !== null) {
+        parts.push(CIPHER_NAMES[value.cipher] || value.cipher);
+    }
+    if (value.http !== null) {
+        parts.push(HTTP_NAMES[value.http]);
+    }
+    let phrase = null;                               // a current connection says nothing worth fixing
+    if (OLD_TLS.includes(value.tls)) {
+        phrase = "an outdated encrypted connection";
+    }
+    return line("connection", "TLS + HTTP", "Attackers and bots", reading, parts.join(", "), phrase);
+}
+
+// A server line with nothing to show: pending stays pending; a visible null reads "unknown"
+function unknownLine(id, label, observer, reading) {
+    return line(id, label, observer, reading, "unknown", null);
+}
+
+// The fixed list of 21 lines, in page order. Lines are grouped by observer, so a new
 // line goes inside its group, not at the end.
 export function buildLines(signals) {
     return [
@@ -209,8 +326,11 @@ export function buildLines(signals) {
             signals.canvas.value, "a drawing test that helps tell this device from others"),
         line("audio", "Audio fingerprint", "Advertisers", signals.audio,
             signals.audio.value, "a sound test that does the same"),
+        networkLine(signals.network),
+        locationLine(signals.location),
         line("webrtc", "WebRTC local address", "Attackers and bots", signals.webrtc,
-            webRtcText(signals.webrtc.value), "your local network address")
+            webRtcText(signals.webrtc.value), "your local network address"),
+        connectionLine(signals.connection)
     ];
 }
 
@@ -290,6 +410,11 @@ const FIXES = {
         title: "Stop WebRTC sharing your local address",
         how: "In uBlock Origin's settings, tick \"Prevent WebRTC from leaking local IP addresses\".",
         hides: ["webrtc"]
+    },
+    updateBrowser: {
+        title: "Update your browser",
+        how: "Your browser connected with a TLS version older than 1.2, which current browsers no longer use. An update brings newer, safer encryption.",
+        hides: []
     }
 };
 
@@ -310,7 +435,10 @@ const FIX_FOR_LINE = {
     appearance: "resistFingerprinting",
     canvas: "resistFingerprinting",
     audio: "audioNoise",
-    webrtc: "webrtc"
+    webrtc: "webrtc",
+    network: "vpn",
+    location: "vpn",
+    connection: "updateBrowser"
 };
 
 // Lists each needed fix once, in line order
