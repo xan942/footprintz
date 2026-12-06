@@ -20,7 +20,7 @@ const (
 // didn't send the header it comes from, or sent something malformed.
 type answer struct {
 	IPVersion *int      `json:"ipVersion"` // 4 or 6
-	Network   *network  `json:"network"`   // AS number and name (kind filled later)
+	Network   *network  `json:"network"`   // AS number, name, and kind (tor, hosting or isp)
 	Location  *location `json:"location"`  // IP-based location guess
 	TLS       *tlsInfo  `json:"tls"`       // TLS version and cipher
 	HTTP      *string   `json:"http"`      // HTTP version: 1.0, 1.1, 2.0 or 3.0
@@ -40,7 +40,9 @@ func main() {
 		MaxHeaderBytes:    16 << 10,         // 16 KB of headers at most
 	}
 
-	go watchASNames() // load the ASN name list in the background and reload it when it changes
+	go asNames.watch()     // ASN names: load in the background, reload when the file changes
+	go hostingASNs.watch() // hosting ASNs: the same
+	go torExits.watch()    // Tor exit addresses: the same
 
 	log.Printf("listening on %s", listenAddr) // one line at start-up
 	log.Fatal(server.ListenAndServe())        // serve; only returns on failure, which is logged
@@ -59,7 +61,7 @@ func handleSignals(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")         // every answer is about one visitor: never cache it
 	w.Header().Set("X-Content-Type-Options", "nosniff") // browsers must treat it as JSON, nothing else
 
-	if err := json.NewEncoder(w).Encode(readHeaders(r.Header, asNames.Load())); err != nil { // build the answer from this request's headers and the current name list, and write it
+	if err := json.NewEncoder(w).Encode(readHeaders(r.Header, currentLookups())); err != nil { // build the answer from this request's headers and the current lists, and write it
 		log.Printf("writing answer: %v", err) // the visitor went away mid-answer; no request details logged
 	}
 }

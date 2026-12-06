@@ -4,7 +4,7 @@
 
 [Unit]
 # name shown in systemctl status
-Description=Footprintz list downloads for the signals API (ASN names)
+Description=Footprintz list downloads for the signals API (ASN names, hosting ASNs, Tor exits)
 # wait until the network can actually reach the internet
 Wants=network-online.target
 After=network-online.target

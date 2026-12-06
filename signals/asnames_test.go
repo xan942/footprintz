@@ -87,8 +87,8 @@ func TestNameInAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	asNames.Store(tbl)                       // install it as the running list
-	t.Cleanup(func() { asNames.Store(nil) }) // other tests expect no list
+	asNames.cur.Store(tbl)                       // install it as the running list
+	t.Cleanup(func() { asNames.cur.Store(nil) }) // other tests expect no list
 
 	req := httptest.NewRequest("GET", signalsPath, nil)
 	req.Header.Set(hdrASN, "4200000001")

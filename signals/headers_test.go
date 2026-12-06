@@ -107,13 +107,13 @@ func TestHeaderSets(t *testing.T) {
 
 // TestEdgeValues: single values at the limits of what each check accepts.
 func TestEdgeValues(t *testing.T) {
-	if v := readIPVersion("[2001:db8::1]:443"); v == nil || *v != 6 { // bracketed IPv6 with port
+	if v := ipVersion(readAddress("[2001:db8::1]:443")); v == nil || *v != 6 { // bracketed IPv6 with port
 		t.Errorf("bracketed IPv6: got %v, want 6", v)
 	}
-	if v := readIPVersion("::ffff:198.51.100.1:443"); v == nil || *v != 4 { // IPv4 written in IPv6 form counts as IPv4
+	if v := ipVersion(readAddress("::ffff:198.51.100.1:443")); v == nil || *v != 4 { // IPv4 written in IPv6 form counts as IPv4
 		t.Errorf("IPv4-mapped: got %v, want 4", v)
 	}
-	if v := readIPVersion("fe80::1%eth0:443"); v != nil { // link-local with an interface suffix: never from CloudFront
+	if v := ipVersion(readAddress("fe80::1%eth0:443")); v != nil { // link-local with an interface suffix: never from CloudFront
 		t.Errorf("zoned address: got %v, want nil", *v)
 	}
 	if n := readNetwork("4294967295", nil); n == nil || n.ASN != 4294967295 { // largest 32-bit AS number

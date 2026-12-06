@@ -2,25 +2,18 @@ package main // same program as main.go
 
 import (
 	"bufio"        // reads the list line by line
-	"errors"       // error values for a rejected list
 	"fmt"          // error messages with numbers in them
 	"io"           // the reader the list comes from
-	"log"          // load results and errors, to the systemd journal
-	"os"           // opens and checks the list file
 	"sort"         // sorts entries and searches them
 	"strconv"      // turns the ASN text into a number
 	"strings"      // splitting and trimming lines
-	"sync/atomic"  // swaps in a new table without locking requests out
-	"time"         // how often the file is checked
 	"unicode"      // spots control characters in names
 	"unicode/utf8" // checks names are valid UTF-8
 )
 
 const (
-	asnFile       = "/var/lib/footprintz-lists/asn.txt" // written by the footprintz-lists service
-	asnCheckEvery = time.Minute                         // how often the file's size and time are compared
-	asnMinEntries = 50000                               // fewer usable lines than this means a broken download
-	asnMaxName    = 100                                 // longer names are cut to this many bytes
+	asnMinEntries = 50000 // fewer usable lines than this means a broken download
+	asnMaxName    = 100   // longer names are cut to this many bytes
 )
 
 // asnTable maps AS numbers to display names. Names are stored end to end in one
@@ -30,9 +23,6 @@ type asnTable struct {
 	ends []uint32 // ends[i] is where the name of asns[i] stops in blob
 	blob string   // every name, back to back
 }
-
-// asNames holds the table in use; nil until a list has loaded.
-var asNames atomic.Pointer[asnTable]
 
 // name returns the display name for asn, or nil when the table has none.
 func (t *asnTable) name(asn uint32) *string {
@@ -142,46 +132,4 @@ func cleanASName(rest string) string {
 		org = strings.TrimSpace(org[:cut])
 	}
 	return org
-}
-
-// loadASNames reads the list file and installs it. A missing or rejected file
-// leaves the current table in place.
-func loadASNames() {
-	f, err := os.Open(asnFile) // open read-only
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) { // not downloaded yet
-			log.Printf("asn names: %s not found; names stay null", asnFile)
-		} else {
-			log.Printf("asn names: %v", err)
-		}
-		return
-	}
-	defer f.Close() // close when done
-
-	t, err := parseASNames(f) // parse and check
-	if err != nil {           // keep the last good table
-		log.Printf("asn names: rejected %s: %v; keeping the previous list", asnFile, err)
-		return
-	}
-	asNames.Store(t)                                        // swap it in; requests in flight keep the old one
-	log.Printf("asn names: loaded %d entries", len(t.asns)) // one line per load
-}
-
-// watchASNames checks the list file every minute and loads it when it first appears
-// or its size or modification time changes. It runs for the life of the process.
-func watchASNames() {
-	lastSize := int64(-1) // -1: nothing checked yet
-	var lastMod time.Time // modification time at the last load attempt
-	for {
-		fi, err := os.Stat(asnFile) // size and time, without reading the file
-		switch {
-		case err != nil && lastSize == -1: // missing on the first check
-			loadASNames() // logs that it's missing, once
-			lastSize = -2 // checked, but nothing loaded
-		case err == nil && (fi.Size() != lastSize || !fi.ModTime().Equal(lastMod)): // appeared or changed
-			lastSize, lastMod = fi.Size(), fi.ModTime() // remember it, so a rejected file isn't retried every minute
-			loadASNames()
-		}
-		time.Sleep(asnCheckEvery) // wait before checking again
-	}
 }

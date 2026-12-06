@@ -21,8 +21,8 @@ const (
 	hdrHTTP    = "CloudFront-Viewer-Http-Version"   // 1.0, 1.1, 2.0 or 3.0
 )
 
-// network is the viewer's network. Name comes from the ASN list; Kind stays null until
-// the hosting/Tor checks fill it.
+// network is the viewer's network. Name comes from the ASN list; Kind from the Tor and
+// hosting lists.
 type network struct {
 	ASN  uint32  `json:"asn"`  // AS number, always present when this object is
 	Name *string `json:"name"` // display name of the network, or null
@@ -49,31 +49,42 @@ var tlsVersions = map[string]bool{"TLSv1": true, "TLSv1.1": true, "TLSv1.2": tru
 // httpVersions are the only values accepted from the HTTP version header.
 var httpVersions = map[string]bool{"1.0": true, "1.1": true, "2.0": true, "3.0": true}
 
-// readHeaders builds the answer from one request's headers, looking network names up
-// in names (which may be nil). Anything missing or malformed becomes null; it never fails.
-func readHeaders(h http.Header, names *asnTable) answer {
-	return answer{
-		IPVersion: readIPVersion(h.Get(hdrAddress)),   // 4 or 6, from the address format
-		Network:   readNetwork(h.Get(hdrASN), names),  // AS number and its name
-		Location:  readLocation(h),                    // country, region, city, postal code
-		TLS:       readTLS(h.Get(hdrTLS)),             // version and cipher
-		HTTP:      pick(h.Get(hdrHTTP), httpVersions), // HTTP version if it's a known one
+// readHeaders builds the answer from one request's headers and the lists in lk (any
+// of which may be nil). Anything missing or malformed becomes null; it never fails.
+// The viewer's address lives only in this call: it sets the IP version and the Tor
+// check, and is never stored or logged.
+func readHeaders(h http.Header, lk lookups) answer {
+	addr, haveAddr := readAddress(h.Get(hdrAddress)) // the viewer's IP, without the port
+	a := answer{
+		IPVersion: ipVersion(addr, haveAddr),            // 4 or 6
+		Network:   readNetwork(h.Get(hdrASN), lk.names), // AS number and its name
+		Location:  readLocation(h),                      // country, region, city, postal code
+		TLS:       readTLS(h.Get(hdrTLS)),               // version and cipher
+		HTTP:      pick(h.Get(hdrHTTP), httpVersions),   // HTTP version if it's a known one
 	}
+	if a.Network != nil { // a network to classify
+		a.Network.Kind = networkKind(addr, haveAddr, a.Network.ASN, lk) // tor, hosting or isp
+	}
+	return a
 }
 
-// readIPVersion returns 4 or 6 for a valid "address:port" value, or nil.
-// The address is only inspected here and not kept.
-func readIPVersion(v string) *int {
+// readAddress returns the IP from a valid "address:port" value.
+func readAddress(v string) (netip.Addr, bool) {
 	v = strings.TrimSpace(v)    // ignore stray spaces around the value
 	if v == "" || len(v) > 64 { // missing, or far longer than any address plus port
-		return nil
+		return netip.Addr{}, false
 	}
 	addr, ok := parseAddress(v) // the IP without the port
-	if !ok {                    // not a valid IP
+	return addr.Unmap(), ok     // IPv4 written in IPv6 form becomes plain IPv4
+}
+
+// ipVersion returns 4 or 6 for a valid address, or nil.
+func ipVersion(addr netip.Addr, ok bool) *int {
+	if !ok { // no usable address
 		return nil
 	}
-	version := 6            // assume IPv6
-	if addr.Unmap().Is4() { // a plain IPv4 address, or IPv4 written in IPv6 form
+	version := 6    // assume IPv6
+	if addr.Is4() { // plain IPv4
 		version = 4
 	}
 	return &version

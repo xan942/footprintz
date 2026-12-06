@@ -4,32 +4,52 @@
 # Run by footprintz-lists.service, which sets STATE_DIRECTORY to /var/lib/footprintz-lists.
 set -eu # stop on any failed command or unset variable
 
-dir=${STATE_DIRECTORY:?run this from footprintz-lists.service} # where the lists live
-tmp=""                                                        # the download in progress
-trap 'rm -f "$tmp"' EXIT                                      # never leave a partial file behind
+dir=${STATE_DIRECTORY:?run this from footprintz-lists.service}   # where the lists live
+agent='footprintz.fyi list fetch - https://github.com/xan942/footprintz' # who is asking, and where to reach us
+tmp=""                                                          # the download in progress
+trap 'rm -f "$tmp"' EXIT                                        # never leave a partial file behind
 
-# fetch URL NAME MIN_LINES PATTERN: download URL to NAME if it has at least MIN_LINES
-# lines and under 1% of them fail to match PATTERN (an extended regular expression).
+# lines_ok FILE MIN PATTERN: true if FILE has at least MIN lines and under 1% of them
+# fail to match PATTERN (an extended regular expression).
+lines_ok() {
+	lines=$(wc -l <"$1")                  # how many lines arrived
+	bad=$(grep -cvE "$3" "$1" || true)     # how many don't look right (grep exits 1 when there are none)
+	summary="$lines lines, $bad malformed" # for the log line
+	[ "$lines" -ge "$2" ] && [ $((bad * 100)) -le "$lines" ]
+}
+
+# Checks, one per list.
+check_asn() { lines_ok "$1" 50000 '^[0-9]{1,10} .+, [A-Z]{2}$'; }  # RIPE: "21928 T-MOBILE-AS21928 - T-Mobile USA, Inc., US"
+check_hosting() { lines_ok "$1" 1000 '^AS[0-9]{1,10},'; }          # bgp.tools: "AS16276,OVH SAS"
+check_tor() { # Onionoo JSON: starts as a details document, one relay per line
+	relays=$(grep -c '"or_addresses"' "$1" || true) # relay lines
+	summary="$relays relays"                        # for the log line
+	[ "$(head -c 11 "$1")" = '{"version":' ] && [ "$relays" -ge 500 ]
+}
+
+# fetch URL NAME CHECK: download URL, run the CHECK function on it, and if it passes,
+# swap it in as NAME.
 fetch() {
-	url=$1 name=$2 min=$3 pattern=$4
+	url=$1 name=$2 check=$3
 	tmp=$(mktemp "$dir/.$name.XXXXXX") # temporary file beside the real one, so the move is atomic
-	if ! curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
-		--max-time 120 --max-filesize 52428800 --output "$tmp" "$url"; then # HTTPS only, 2 min, 50 MB at most
+	if ! curl --fail --silent --show-error --proto '=https' --tlsv1.2 --compressed \
+		--user-agent "$agent" --max-time 120 --max-filesize 52428800 \
+		--output "$tmp" "$url"; then # HTTPS only, gzip accepted, 2 min, 50 MB at most
 		echo "$name: download failed; keeping the previous copy" >&2
 		return 1
 	fi
-	lines=$(wc -l <"$tmp")                    # how many lines arrived
-	bad=$(grep -cvE "$pattern" "$tmp" || true) # how many don't look right (grep exits 1 when there are none)
-	if [ "$lines" -lt "$min" ] || [ $((bad * 100)) -gt "$lines" ]; then
-		echo "$name: rejected ($lines lines, $bad malformed); keeping the previous copy" >&2
+	if ! "$check" "$tmp"; then # the list doesn't look right
+		echo "$name: rejected ($summary); keeping the previous copy" >&2
 		return 1
 	fi
 	chmod 644 "$tmp"         # readable by the signals API's user
 	mv -f "$tmp" "$dir/$name" # swap it in; the API notices the change within a minute
 	tmp=""                   # nothing left to clean up
-	echo "$name: updated ($lines lines)"
+	echo "$name: updated ($summary)"
 }
 
-status=0 # becomes 1 if any list fails, so systemd marks the run as failed
-fetch https://ftp.ripe.net/ripe/asnames/asn.txt asn.txt 50000 '^[0-9]{1,10} .+, [A-Z]{2}$' || status=1
+status=0 # becomes 1 if any list fails, so systemd marks the run as failed; the others still run
+fetch https://ftp.ripe.net/ripe/asnames/asn.txt asn.txt check_asn || status=1
+fetch https://bgp.tools/tags/vpsh.csv hosting.csv check_hosting || status=1
+fetch 'https://onionoo.torproject.org/details?flag=Exit&running=true&fields=or_addresses,exit_addresses' tor.json check_tor || status=1
 exit $status
