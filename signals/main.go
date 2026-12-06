@@ -16,9 +16,14 @@ const (
 	signalsPath = "/signals/v1"    // the one route; CloudFront sends /signals/* here via nginx
 )
 
-// answer is the JSON body returned to the page; it gains the network fields later.
+// answer is the JSON body returned to the page. Every field is null when CloudFront
+// didn't send the header it comes from, or sent something malformed.
 type answer struct {
-	Status string `json:"status"` // "ok" while the service is a skeleton
+	IPVersion *int      `json:"ipVersion"` // 4 or 6
+	Network   *network  `json:"network"`   // AS number (name and kind filled later)
+	Location  *location `json:"location"`  // IP-based location guess
+	TLS       *tlsInfo  `json:"tls"`       // TLS version and cipher
+	HTTP      *string   `json:"http"`      // HTTP version: 1.0, 1.1, 2.0 or 3.0
 }
 
 // main sets up the routes and serves until the process is stopped.
@@ -52,7 +57,7 @@ func handleSignals(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")         // every answer is about one visitor: never cache it
 	w.Header().Set("X-Content-Type-Options", "nosniff") // browsers must treat it as JSON, nothing else
 
-	if err := json.NewEncoder(w).Encode(answer{Status: "ok"}); err != nil { // write the JSON body
+	if err := json.NewEncoder(w).Encode(readHeaders(r.Header)); err != nil { // build the answer from this request's headers and write it
 		log.Printf("writing answer: %v", err) // the visitor went away mid-answer; no request details logged
 	}
 }

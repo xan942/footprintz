@@ -1,16 +1,17 @@
 package main // same package, so the tests can call newMux()
 
 import (
-	"encoding/json"     // reads the JSON answer
 	"net/http"          // status codes and methods
 	"net/http/httptest" // fake requests and a recorder for the answer
+	"strings"           // trims the trailing newline from the body
 	"testing"           // Go's test runner
 )
 
-// TestSignalsAnswer: GET /signals/v1 returns 200, uncacheable JSON with status "ok".
+// TestSignalsAnswer: GET /signals/v1 returns 200, uncacheable JSON; with no CloudFront
+// headers every field is null.
 func TestSignalsAnswer(t *testing.T) {
 	rec := httptest.NewRecorder()                                         // captures what the handler writes
-	newMux().ServeHTTP(rec, httptest.NewRequest("GET", signalsPath, nil)) // send one fake request
+	newMux().ServeHTTP(rec, httptest.NewRequest("GET", signalsPath, nil)) // send one fake request with no CloudFront headers
 
 	if rec.Code != http.StatusOK { // must be 200
 		t.Fatalf("status %d, want 200", rec.Code)
@@ -21,12 +22,9 @@ func TestSignalsAnswer(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "application/json" { // must be JSON
 		t.Errorf("Content-Type %q, want application/json", got)
 	}
-	var body answer                                                 // decoded answer
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil { // must be valid JSON
-		t.Fatalf("body is not JSON: %v", err)
-	}
-	if body.Status != "ok" { // and say ok
-		t.Errorf("status field %q, want ok", body.Status)
+	want := `{"ipVersion":null,"network":null,"location":null,"tls":null,"http":null}` // every field present, all null
+	if got := strings.TrimSpace(rec.Body.String()); got != want {                      // compare the exact body
+		t.Errorf("body %s, want %s", got, want)
 	}
 }
 
