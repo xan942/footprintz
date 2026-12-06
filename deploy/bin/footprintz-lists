@@ -1,0 +1,35 @@
+#!/bin/sh
+# Downloads the public lists the signals API reads, checks each one, and moves it into
+# place only if it passes; a failed or broken download leaves the previous copy.
+# Run by footprintz-lists.service, which sets STATE_DIRECTORY to /var/lib/footprintz-lists.
+set -eu # stop on any failed command or unset variable
+
+dir=${STATE_DIRECTORY:?run this from footprintz-lists.service} # where the lists live
+tmp=""                                                        # the download in progress
+trap 'rm -f "$tmp"' EXIT                                      # never leave a partial file behind
+
+# fetch URL NAME MIN_LINES PATTERN: download URL to NAME if it has at least MIN_LINES
+# lines and under 1% of them fail to match PATTERN (an extended regular expression).
+fetch() {
+	url=$1 name=$2 min=$3 pattern=$4
+	tmp=$(mktemp "$dir/.$name.XXXXXX") # temporary file beside the real one, so the move is atomic
+	if ! curl --fail --silent --show-error --proto '=https' --tlsv1.2 \
+		--max-time 120 --max-filesize 52428800 --output "$tmp" "$url"; then # HTTPS only, 2 min, 50 MB at most
+		echo "$name: download failed; keeping the previous copy" >&2
+		return 1
+	fi
+	lines=$(wc -l <"$tmp")                    # how many lines arrived
+	bad=$(grep -cvE "$pattern" "$tmp" || true) # how many don't look right (grep exits 1 when there are none)
+	if [ "$lines" -lt "$min" ] || [ $((bad * 100)) -gt "$lines" ]; then
+		echo "$name: rejected ($lines lines, $bad malformed); keeping the previous copy" >&2
+		return 1
+	fi
+	chmod 644 "$tmp"         # readable by the signals API's user
+	mv -f "$tmp" "$dir/$name" # swap it in; the API notices the change within a minute
+	tmp=""                   # nothing left to clean up
+	echo "$name: updated ($lines lines)"
+}
+
+status=0 # becomes 1 if any list fails, so systemd marks the run as failed
+fetch https://ftp.ripe.net/ripe/asnames/asn.txt asn.txt 50000 '^[0-9]{1,10} .+, [A-Z]{2}$' || status=1
+exit $status

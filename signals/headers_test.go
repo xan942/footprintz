@@ -116,13 +116,13 @@ func TestEdgeValues(t *testing.T) {
 	if v := readIPVersion("fe80::1%eth0:443"); v != nil { // link-local with an interface suffix: never from CloudFront
 		t.Errorf("zoned address: got %v, want nil", *v)
 	}
-	if n := readNetwork("4294967295"); n == nil || n.ASN != 4294967295 { // largest 32-bit AS number
+	if n := readNetwork("4294967295", nil); n == nil || n.ASN != 4294967295 { // largest 32-bit AS number
 		t.Errorf("max ASN: got %v", n)
 	}
-	if n := readNetwork("4294967296"); n != nil { // one past 32 bits
+	if n := readNetwork("4294967296", nil); n != nil { // one past 32 bits
 		t.Errorf("ASN overflow: got %v, want nil", n)
 	}
-	if n := readNetwork("0"); n != nil { // AS0 is reserved
+	if n := readNetwork("0", nil); n != nil { // AS0 is reserved
 		t.Errorf("AS0: got %v, want nil", n)
 	}
 	if v := readTLS("TLSv1.3"); v == nil || *v.Version != "TLSv1.3" || v.Cipher != nil { // version with no cipher part

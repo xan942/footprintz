@@ -1,0 +1,18 @@
+# Footprintz list downloads, installed as /etc/systemd/system/footprintz-lists.timer
+# systemd allows no comments at the end of a line, so each comment sits above its setting.
+
+[Unit]
+# name shown in systemctl list-timers
+Description=Daily refresh of the Footprintz lists
+
+[Timer]
+# once a day, at midnight server time
+OnCalendar=daily
+# plus a random delay of up to 1 hour, so the download isn't at the same second every day
+RandomizedDelaySec=1h
+# if the server was off at the scheduled time, run soon after it starts
+Persistent=true
+
+[Install]
+# enabled with the other timers at boot
+WantedBy=timers.target

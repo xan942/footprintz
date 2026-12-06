@@ -21,8 +21,8 @@ const (
 	hdrHTTP    = "CloudFront-Viewer-Http-Version"   // 1.0, 1.1, 2.0 or 3.0
 )
 
-// network is the viewer's network. Name and Kind stay null until the ASN name list and
-// the hosting/Tor checks fill them.
+// network is the viewer's network. Name comes from the ASN list; Kind stays null until
+// the hosting/Tor checks fill it.
 type network struct {
 	ASN  uint32  `json:"asn"`  // AS number, always present when this object is
 	Name *string `json:"name"` // display name of the network, or null
@@ -49,12 +49,12 @@ var tlsVersions = map[string]bool{"TLSv1": true, "TLSv1.1": true, "TLSv1.2": tru
 // httpVersions are the only values accepted from the HTTP version header.
 var httpVersions = map[string]bool{"1.0": true, "1.1": true, "2.0": true, "3.0": true}
 
-// readHeaders builds the answer from one request's headers. Anything missing or
-// malformed becomes null; it never fails.
-func readHeaders(h http.Header) answer {
+// readHeaders builds the answer from one request's headers, looking network names up
+// in names (which may be nil). Anything missing or malformed becomes null; it never fails.
+func readHeaders(h http.Header, names *asnTable) answer {
 	return answer{
 		IPVersion: readIPVersion(h.Get(hdrAddress)),   // 4 or 6, from the address format
-		Network:   readNetwork(h.Get(hdrASN)),         // AS number
+		Network:   readNetwork(h.Get(hdrASN), names),  // AS number and its name
 		Location:  readLocation(h),                    // country, region, city, postal code
 		TLS:       readTLS(h.Get(hdrTLS)),             // version and cipher
 		HTTP:      pick(h.Get(hdrHTTP), httpVersions), // HTTP version if it's a known one
@@ -92,8 +92,9 @@ func parseAddress(v string) (netip.Addr, bool) {
 	return addr, err == nil && addr.Zone() == "" // valid only without an interface suffix
 }
 
-// readNetwork returns the network for an ASN made of 1–10 digits, or nil.
-func readNetwork(v string) *network {
+// readNetwork returns the network for an ASN made of 1–10 digits, with its name
+// from names when listed, or nil.
+func readNetwork(v string, names *asnTable) *network {
 	v = strings.TrimSpace(v)                     // ignore stray spaces
 	if v == "" || len(v) > 10 || !allDigits(v) { // AS numbers are at most 10 digits (32-bit)
 		return nil
@@ -102,7 +103,7 @@ func readNetwork(v string) *network {
 	if err != nil || n == 0 {              // too large, or AS0 (reserved, never a real network)
 		return nil
 	}
-	return &network{ASN: uint32(n)} // name and kind are left null
+	return &network{ASN: uint32(n), Name: names.name(uint32(n))} // name is null when unlisted; kind is left null
 }
 
 // readLocation returns the location guess, or nil when none of its parts is usable.

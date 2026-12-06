@@ -1,0 +1,89 @@
+# Footprintz list downloads, installed as /etc/systemd/system/footprintz-lists.service
+# and started daily by footprintz-lists.timer.
+# systemd allows no comments at the end of a line, so each comment sits above its setting.
+
+[Unit]
+# name shown in systemctl status
+Description=Footprintz list downloads for the signals API (ASN names)
+# wait until the network can actually reach the internet
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# runs once and exits; the timer starts it again
+Type=oneshot
+# the download script
+ExecStart=/usr/local/bin/footprintz-lists
+# give up if a run takes longer than 5 minutes
+TimeoutStartSec=5min
+
+# Identity: its own system user (from sysusers.d), never root
+User=footprintz-lists
+Group=footprintz-lists
+# can never gain privileges (no setuid tricks)
+NoNewPrivileges=yes
+# no Linux capabilities at all, and none handed in
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Filesystem
+# the whole OS is read-only to it, except its state directory below
+ProtectSystem=strict
+# creates /var/lib/footprintz-lists owned by this user, the only place it can write
+StateDirectory=footprintz-lists
+# others may read the directory (the signals API needs to)
+StateDirectoryMode=0755
+# new files readable by others, writable only by this user
+UMask=0022
+# /home, /root and /run/user are invisible
+ProtectHome=yes
+# its own empty /tmp
+PrivateTmp=yes
+# no hardware devices, only /dev/null and friends
+PrivateDevices=yes
+
+# Kernel and system: no changes to anything outside itself
+# /proc/sys and /sys read-only
+ProtectKernelTunables=yes
+# can't load kernel modules
+ProtectKernelModules=yes
+# can't read the kernel log
+ProtectKernelLogs=yes
+# can't change cgroups
+ProtectControlGroups=yes
+# can't change the clock
+ProtectClock=yes
+# can't change the hostname
+ProtectHostname=yes
+# other processes are invisible in /proc, which shows process info only
+ProtectProc=invisible
+ProcSubset=pid
+# can't create containers or namespaces
+RestrictNamespaces=yes
+# no realtime scheduling
+RestrictRealtime=yes
+# can't create setuid files
+RestrictSUIDSGID=yes
+# can't switch execution mode
+LockPersonality=yes
+# no writable-and-executable memory (blocks injected code)
+MemoryDenyWriteExecute=yes
+
+# System calls: only what a normal service needs
+# only native (arm64) system calls
+SystemCallArchitectures=native
+# the standard service set, minus privileged calls
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# a blocked call returns "permission denied" instead of killing the process
+SystemCallErrorNumber=EPERM
+
+# Network: outbound HTTPS to the list hosts (and DNS through the local resolver)
+# IP sockets and local sockets only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Resources
+# 128 MB of memory at most
+MemoryMax=128M
+# 16 processes/threads at most (sh, curl, grep, wc)
+TasksMax=16
