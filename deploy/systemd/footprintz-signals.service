@@ -16,6 +16,8 @@ RestartSec=2
 
 # Identity: a throwaway user created at start, with no home, no login and no root
 DynamicUser=yes
+# also a member of the DNS log reader's group, so it can connect to that helper's socket
+SupplementaryGroups=footprintz-dnslog
 # can never gain privileges (no setuid tricks)
 NoNewPrivileges=yes
 # no Linux capabilities at all, and none handed in

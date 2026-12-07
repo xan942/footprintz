@@ -1,7 +1,9 @@
 // Footprintz signals API: answers GET /signals/v1 with what the network side of a
-// visit reveals. It listens on loopback only; nginx on the same server forwards
-// /signals/ to it after checking CloudFront's secret header. Nothing is stored or
-// logged per request: each answer is built from that request's headers and forgotten.
+// visit reveals, and GET /signals/v1/dns with which resolvers looked up the page's
+// test name (asked of the footprintz-dnslog helper over its socket). It listens on
+// loopback only; nginx on the same server forwards /signals/ to it after checking
+// CloudFront's secret header. Nothing is stored or logged per request: each answer
+// is built from that request and forgotten.
 package main // a Go program that builds to one binary
 
 import (
@@ -13,7 +15,7 @@ import (
 
 const (
 	listenAddr  = "127.0.0.1:8081" // loopback only: unreachable from outside the server
-	signalsPath = "/signals/v1"    // the one route; CloudFront sends /signals/* here via nginx
+	signalsPath = "/signals/v1"    // the main route; CloudFront sends /signals/* here via nginx
 )
 
 // answer is the JSON body returned to the page. Every field is null when CloudFront
@@ -50,9 +52,10 @@ func main() {
 
 // newMux builds the routes; tests call it too, so they exercise the same routing.
 func newMux() *http.ServeMux {
-	mux := http.NewServeMux()                         // Go's standard router
-	mux.HandleFunc("GET "+signalsPath, handleSignals) // GET (and HEAD) on the one path; other methods get 405
-	return mux                                        // any other path gets 404 from the router
+	mux := http.NewServeMux()                               // Go's standard router
+	mux.HandleFunc("GET "+signalsPath, handleSignals)       // GET (and HEAD) on the main path; other methods get 405
+	mux.Handle("GET "+dnsPath, newDNSHandler(dnslogSocket)) // GET /signals/v1/dns?t=TOKEN: the DNS resolver line
+	return mux                                              // any other path gets 404 from the router
 }
 
 // handleSignals writes the answer for one request.
