@@ -307,16 +307,19 @@ const SUBNET_CLUE = " It also passed on part of your address (EDNS Client Subnet
 
 // Behind a Tor exit or a hosting network (likely a VPN), lookups leave from there, so
 // "your provider" is the exit's or the VPN's network, and a passed-on subnet is its
-// address, not the visitor's. These replace the provider wording and the subnet clue.
+// address, not the visitor's. These replace the provider and "other" wording and the
+// subnet clue.
 const VIA_TEXT = {
     tor: {
         providerTag: ", the Tor exit's resolver",
         providerClue: "Tor looks up names at the exit relay, so this is the exit's resolver, not your network's.",
+        otherClue: "The resolver this Tor exit uses; your own network never sees the lookup.",
         subnetClue: " It also passed on part of the Tor exit's address (EDNS Client Subnet), not yours."
     },
     hosting: {
         providerTag: ", your VPN or server's resolver",
         providerClue: "Your lookups leave from the hosting network you connect through, so its resolver handles them, not your home network's.",
+        otherClue: "The resolver your VPN or server uses, not your home network's.",
         subnetClue: " It also passed on part of that network's address (EDNS Client Subnet), not your home address."
     }
 };
@@ -353,6 +356,8 @@ export function dnsText(value, via) {
     if (via !== null && first.kind === "provider") { // the exit's or VPN's network, not the visitor's
         tag = VIA_TEXT[via].providerTag;
         clue = VIA_TEXT[via].providerClue;
+    } else if (via !== null && first.kind === "other") { // the exit's or VPN's choice of resolver
+        clue = VIA_TEXT[via].otherClue;
     }
     text += tag;
     const more = value.resolvers.length - 1;
