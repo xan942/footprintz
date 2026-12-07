@@ -53,7 +53,7 @@ func TestParseLine(t *testing.T) {
 
 // TestStoreFlow: waiting, then found with the count and flag, then forgotten.
 func TestStoreFlow(t *testing.T) {
-	s := newStore()                                     // empty store
+	s := newStore(nil)                                  // empty store
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC) // a fixed clock
 
 	if st, _ := s.ask(tokA, t0); st.Status != "waiting" { // nothing seen yet
@@ -65,8 +65,8 @@ func TestStoreFlow(t *testing.T) {
 		line(tokA+".dns.footprintz.fyi", "2001:db8::53", "198.51.100.0/24"), // resolver 2, with a subnet
 		line(tokB+".dns.footprintz.fyi", "192.0.2.99", "-"),                 // a token nobody asked about
 	})
-	st, _ := s.ask(tokA, t0.Add(40*time.Second))                     // asked again 40 s later
-	if st != (status{Status: "found", Resolvers: 2, Subnet: true}) { // two distinct resolvers, subnet seen
+	st, _ := s.ask(tokA, t0.Add(40*time.Second))                                   // asked again 40 s later
+	if st.Status != "found" || st.Resolvers != 2 || !st.Subnet || st.ASNs != nil { // two distinct resolvers, subnet seen, no table
 		t.Errorf("after record: %+v", st) // wrong
 	}
 	if _, tracked := s.tokens[tokB]; tracked { // unasked tokens are never stored
@@ -81,7 +81,7 @@ func TestStoreFlow(t *testing.T) {
 
 // TestStoreNone: no lookup within noneAfter gives "none".
 func TestStoreNone(t *testing.T) {
-	s := newStore()                                                               // empty store
+	s := newStore(nil)                                                            // empty store
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)                           // a fixed clock
 	s.ask(tokA, t0)                                                               // first ask
 	if st, _ := s.ask(tokA, t0.Add(noneAfter+time.Second)); st.Status != "none" { // past the limit
@@ -91,7 +91,7 @@ func TestStoreNone(t *testing.T) {
 
 // TestStoreFull: a new token is refused once maxTokens are tracked; known ones still answer.
 func TestStoreFull(t *testing.T) {
-	s := newStore()                                     // empty store
+	s := newStore(nil)                                  // empty store
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC) // a fixed clock
 	for i := 0; i < maxTokens; i++ {                    // fill it
 		s.ask(fmt.Sprintf("%032x", i), t0) // distinct valid tokens
@@ -101,6 +101,29 @@ func TestStoreFull(t *testing.T) {
 	}
 	if _, ok := s.ask(fmt.Sprintf("%032x", 0), t0); !ok { // an existing token
 		t.Error("known token refused when full") // should still answer
+	}
+}
+
+// TestStoreASNs: resolvers are grouped by network, largest group first, capped at maxASNs.
+func TestStoreASNs(t *testing.T) {
+	nets := map[string]uint32{ // address → ASN for this test
+		"192.0.2.1": 64500, "192.0.2.2": 64500, "192.0.2.3": 64500, // three in 64500
+		"198.51.100.1": 64502, "198.51.100.2": 64502, // two in 64502
+		"203.0.113.1": 64501, "203.0.113.2": 64503, "203.0.113.3": 64504, // one each
+	}
+	s := newStore(func(a netip.Addr) uint32 { return nets[a.String()] }) // unknown addresses give 0
+	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)                  // a fixed clock
+	s.ask(tokA, t0)                                                      // start tracking
+	var lines []string                                                   // one line per address
+	for a := range nets {                                                // each known address
+		lines = append(lines, line(tokA+".dns.footprintz.fyi", a, "-")) // a lookup from it
+	}
+	lines = append(lines, line(tokA+".dns.footprintz.fyi", "10.9.9.9", "-")) // an address not in the table
+	s.record(lines)                                                          // record them all
+	st, _ := s.ask(tokA, t0)                                                 // the answer
+	want := []uint32{64500, 64502, 0, 64501}                                 // 3, 2, then ties of 1 by number (0 = unknown)
+	if fmt.Sprint(st.ASNs) != fmt.Sprint(want) || st.Resolvers != 9 {        // compare
+		t.Errorf("ASNs %v (resolvers %d), want %v (9)", st.ASNs, st.Resolvers, want) // wrong
 	}
 }
 
@@ -146,7 +169,7 @@ func fakeLogs(t *testing.T, calls *atomic.Int32) *httptest.Server {
 func TestPollOnce(t *testing.T) {
 	var calls atomic.Int32                                                                                                    // call counter
 	srv := fakeLogs(t, &calls)                                                                                                // the fake API
-	s := newStore()                                                                                                           // empty store
+	s := newStore(nil)                                                                                                        // empty store
 	now := time.Now()                                                                                                         // real clock
 	p := &poller{store: s, creds: stubCreds{}, endpoint: srv.URL, client: srv.Client(), now: func() time.Time { return now }} // pointed at the fake
 	s.ask(tokA, now)                                                                                                          // someone is asking
@@ -168,7 +191,7 @@ func TestPollError(t *testing.T) {
 		w.Write([]byte(`{"__type":"AccessDeniedException","message":"details that stay out of logs"}`)) // AWS's error shape
 	}))
 	defer srv.Close()                                                                                                      // stop it after the test
-	p := &poller{store: newStore(), creds: stubCreds{}, endpoint: srv.URL, client: srv.Client(), now: time.Now}            // pointed at it
+	p := &poller{store: newStore(nil), creds: stubCreds{}, endpoint: srv.URL, client: srv.Client(), now: time.Now}         // pointed at it
 	err := p.pollOnce(context.Background())                                                                                // one read
 	if err == nil || !strings.Contains(err.Error(), "AccessDeniedException") || strings.Contains(err.Error(), "details") { // type yes, message no
 		t.Errorf("err = %v", err) // wrong
@@ -179,7 +202,7 @@ func TestPollError(t *testing.T) {
 func TestPollOnlyOnDemand(t *testing.T) {
 	var calls atomic.Int32                                                                             // call counter
 	srv := fakeLogs(t, &calls)                                                                         // the fake API
-	s := newStore()                                                                                    // empty store
+	s := newStore(nil)                                                                                 // empty store
 	p := &poller{store: s, creds: stubCreds{}, endpoint: srv.URL, client: srv.Client(), now: time.Now} // real clock
 	ctx, cancel := context.WithCancel(context.Background())                                            // stop handle
 	defer cancel()                                                                                     // stop the poller at the end

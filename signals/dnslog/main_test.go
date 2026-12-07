@@ -15,8 +15,8 @@ import (
 
 // TestLookupRoute: status codes and bodies for good, bad and full cases.
 func TestLookupRoute(t *testing.T) {
-	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)       // a fixed clock
-	mux := newMux(newStore(), func() time.Time { return t0 }) // fresh store
+	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)          // a fixed clock
+	mux := newMux(newStore(nil), func() time.Time { return t0 }) // fresh store
 
 	cases := []struct {
 		method, target string // request
@@ -51,7 +51,7 @@ func TestLookupRoute(t *testing.T) {
 // TestLookupBusy: a new token gets 503 when the store is full.
 func TestLookupBusy(t *testing.T) {
 	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC) // a fixed clock
-	s := newStore()                                     // empty store
+	s := newStore(nil)                                  // empty store
 	for i := 0; i < maxTokens; i++ {                    // fill it
 		s.ask(fmt.Sprintf("%032x", i), t0) // distinct valid tokens
 	}
@@ -80,9 +80,9 @@ func TestSocket(t *testing.T) {
 		t.Fatalf("mode %v", info.Mode()) // wrong
 	}
 
-	srv := &http.Server{Handler: newMux(newStore(), time.Now)} // serve the real route
-	go srv.Serve(ln)                                           // in the background
-	defer srv.Close()                                          // stop at the end
+	srv := &http.Server{Handler: newMux(newStore(nil), time.Now)} // serve the real route
+	go srv.Serve(ln)                                              // in the background
+	defer srv.Close()                                             // stop at the end
 
 	client := &http.Client{Transport: &http.Transport{ // a client that dials the socket
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { // ignore host and port

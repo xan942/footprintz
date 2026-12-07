@@ -11,6 +11,7 @@ import (
 	"log"           // errors, to the systemd journal
 	"net/http"      // talking to CloudWatch Logs
 	"net/netip"     // resolver addresses as compact values
+	"sort"          // orders ASNs by how many resolvers they cover
 	"strings"       // splitting log lines
 	"sync"          // the store is shared by the poller and the socket server
 	"time"          // polling intervals and expiry
@@ -29,6 +30,7 @@ const (
 	tokenTTL    = 5 * time.Minute  // forget a token this long after it was first asked about
 	noneAfter   = 90 * time.Second // no lookup seen by then: answer "none"
 	maxTokens   = 10000            // most tokens tracked at once; bounds memory
+	maxASNs     = 4                // most distinct resolver ASNs in one answer
 	logsMaxBody = 16 << 20         // 16 MB: cap on one FilterLogEvents response
 	logsTimeout = 10 * time.Second // one FilterLogEvents call must finish in this time
 )
@@ -42,22 +44,25 @@ type lookup struct {
 
 // status is the answer for one token. It never carries an address or a subnet.
 type status struct {
-	Status    string `json:"status"`    // "waiting", "found" or "none"
-	Resolvers int    `json:"resolvers"` // how many distinct resolver addresses looked it up
-	Subnet    bool   `json:"subnet"`    // whether any of them passed on part of the visitor's address
+	Status    string   `json:"status"`         // "waiting", "found" or "none"
+	Resolvers int      `json:"resolvers"`      // how many distinct resolver addresses looked it up
+	Subnet    bool     `json:"subnet"`         // whether any of them passed on part of the visitor's address
+	ASNs      []uint32 `json:"asns,omitempty"` // the networks those resolvers belong to, most resolvers first; 0 = not in the table
 }
 
 // store holds the tokens being asked about. The socket server and the poller share it.
 type store struct {
-	mu         sync.Mutex         // guards everything below
-	tokens     map[string]*lookup // by token
-	lastDemand time.Time          // when anyone last asked
-	wake       chan struct{}      // nudges an idle poller; holds at most one nudge
+	mu         sync.Mutex              // guards everything below
+	tokens     map[string]*lookup      // by token
+	lastDemand time.Time               // when anyone last asked
+	wake       chan struct{}           // nudges an idle poller; holds at most one nudge
+	asnOf      func(netip.Addr) uint32 // resolver address → ASN (0 if unknown); nil leaves ASNs out
 }
 
-// newStore returns an empty store.
-func newStore() *store {
+// newStore returns an empty store that names resolvers with asnOf (which may be nil).
+func newStore(asnOf func(netip.Addr) uint32) *store {
 	return &store{
+		asnOf:  asnOf,                    // address → ASN
 		tokens: make(map[string]*lookup), // no tokens yet
 		wake:   make(chan struct{}, 1),   // room for one pending nudge
 	}
@@ -100,12 +105,38 @@ func (s *store) ask(token string, now time.Time) (st status, ok bool) {
 
 	switch { // what to answer
 	case len(l.resolvers) > 0: // at least one lookup seen
-		return status{Status: "found", Resolvers: len(l.resolvers), Subnet: l.subnet}, true // count and flag only
+		return status{Status: "found", Resolvers: len(l.resolvers), Subnet: l.subnet, ASNs: s.rankASNs(l)}, true // count, flag and networks; never addresses
 	case now.Sub(l.asked) > noneAfter: // waited long enough
 		return status{Status: "none"}, true // the lookup never reached Route 53
 	default: // still within the log delay
 		return status{Status: "waiting"}, true // ask again later
 	}
+}
+
+// rankASNs returns the distinct ASNs of a token's resolvers, the ASN covering the
+// most resolver addresses first (ties: lower number first), at most maxASNs.
+func (s *store) rankASNs(l *lookup) []uint32 {
+	if s.asnOf == nil { // no table configured
+		return nil // leave ASNs out
+	}
+	count := make(map[uint32]int) // resolver addresses per ASN
+	for a := range l.resolvers {  // each distinct address
+		count[s.asnOf(a)]++ // its network (0 if unknown)
+	}
+	asns := make([]uint32, 0, len(count)) // the distinct ASNs
+	for asn := range count {              // collect them
+		asns = append(asns, asn) // add one
+	}
+	sort.Slice(asns, func(i, j int) bool { // most resolvers first
+		if count[asns[i]] != count[asns[j]] { // different counts
+			return count[asns[i]] > count[asns[j]] // larger count first
+		}
+		return asns[i] < asns[j] // tie: lower ASN first, so answers are stable
+	})
+	if len(asns) > maxASNs { // too many to show
+		asns = asns[:maxASNs] // keep the top ones
+	}
+	return asns // ranked list
 }
 
 // record adds the log lines of one read to the tokens being tracked. Lines for

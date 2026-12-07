@@ -83,8 +83,11 @@ SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
 # Resources: a ceiling so a fault can't starve nginx or the SSM agent
-# 64 MB of memory at most
-MemoryMax=64M
+# Go's garbage collector works harder as the heap nears 40 MiB (reading the daily
+# ip2asn file peaks near 52 MB without it, about 42 MB with it)
+Environment=GOMEMLIMIT=40MiB
+# 96 MB of memory at most, leaving room for a reload while the old table is in use
+MemoryMax=96M
 # 32 threads at most
 TasksMax=32
 

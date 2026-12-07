@@ -21,6 +21,17 @@ lines_ok() {
 # Checks, one per list.
 check_asn() { lines_ok "$1" 50000 '^[0-9]{1,10} .+, [A-Z]{2}$'; }  # RIPE: "21928 T-MOBILE-AS21928 - T-Mobile USA, Inc., US"
 check_hosting() { lines_ok "$1" 1000 '^AS[0-9]{1,10},'; }          # bgp.tools: "AS16276,OVH SAS"
+check_ip2asn() { # iptoasn, gzip: "1.0.0.0<tab>1.0.0.255<tab>13335<tab>US<tab>CLOUDFLARENET - Cloudflare, Inc."
+	if ! gzip -t "$1" 2>/dev/null; then # damaged or not gzip at all
+		summary="not a valid gzip file" # for the log line
+		return 1
+	fi
+	tab=$(printf '\t')                                                                        # a literal tab for the pattern
+	lines=$(gzip -dc "$1" | wc -l)                                                            # unpacked line count
+	bad=$(gzip -dc "$1" | grep -cvE "^[0-9a-f.:]+$tab[0-9a-f.:]+$tab[0-9]{1,10}$tab" || true) # lines without start, end and ASN
+	summary="$lines lines, $bad malformed"                                                    # for the log line
+	[ "$lines" -ge 300000 ] && [ $((bad * 100)) -le "$lines" ]
+}
 check_tor() { # Onionoo JSON: starts as a details document, one relay per line
 	relays=$(grep -c '"or_addresses"' "$1" || true) # relay lines
 	summary="$relays relays"                        # for the log line
@@ -52,4 +63,5 @@ status=0 # becomes 1 if any list fails, so systemd marks the run as failed; the 
 fetch https://ftp.ripe.net/ripe/asnames/asn.txt asn.txt check_asn || status=1
 fetch https://bgp.tools/tags/vpsh.csv hosting.csv check_hosting || status=1
 fetch 'https://onionoo.torproject.org/details?flag=Exit&running=true&fields=or_addresses,exit_addresses' tor.json check_tor || status=1
+fetch https://iptoasn.com/data/ip2asn-combined.tsv.gz ip2asn.tsv.gz check_ip2asn || status=1
 exit $status

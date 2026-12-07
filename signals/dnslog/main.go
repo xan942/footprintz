@@ -30,8 +30,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt) // cancelled on stop
 	defer stop()                                                                           // release the signal handler
 
-	s := newStore() // tokens being asked about
-	p := &poller{   // the log reader
+	asns := &asnSource{path: ip2asnPath} // resolver address → ASN table
+	go asns.watch()                      // load it now, reload when the daily download changes it
+
+	s := newStore(asns.lookup) // tokens being asked about, named with the table
+	p := &poller{              // the log reader
 		store:    s,                                                    // shares the store
 		creds:    newCredSource(),                                      // keys from IMDSv2
 		endpoint: logsEndpoint,                                         // CloudWatch Logs in us-east-1
