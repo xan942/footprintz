@@ -290,13 +290,90 @@ function unknownLine(id, label, observer, reading) {
     return line(id, label, observer, reading, "unknown", null);
 }
 
-// The fixed list of 21 lines, in page order. Lines are grouped by observer, so a new
+// ── DNS resolver line ────────────────────────────────────────────────────
+// Filled in after the report is drawn (see startDnsCheck in signals.js). It never
+// counts toward the bloom and has no phrase, since both are settled before it arrives.
+
+// What each resolver kind means: the tag after the name, and the line's clue
+const DNS_KIND_TEXT = {
+    provider: { tag: ", your provider's resolver", clue: "Your network provider's DNS resolver: it sees the name of every site you look up." },
+    public: { tag: ", public resolver", clue: "A public DNS service: it, rather than your provider, sees the names you look up." },
+    other: { tag: ", another network", clue: "Not your network or a known public resolver: often a VPN's or a workplace's." },
+    unknown: { tag: "", clue: "This resolver's address isn't in the network list." }
+};
+
+// The added clue when a resolver passed on part of the visitor's address
+const SUBNET_CLUE = " It also passed on part of your address (EDNS Client Subnet), so the sites' own DNS servers learn roughly where you are.";
+
+// The line's text and clue for a final reading
+export function dnsText(value) {
+    if (value.status === "failed") {
+        return { text: "couldn't check", clue: "The check timed out or the server couldn't answer." };
+    }
+    if (value.status !== "found" || value.resolvers.length === 0) {
+        return { text: "no lookup arrived", clue: "Your browser or network didn't look up the test name, or answered it from a cache." };
+    }
+    const first = value.resolvers[0];
+    let text = "unknown network";
+    if (first.kind !== "unknown") {
+        text = "AS" + first.asn;                     // an unlisted network shows its number alone
+        if (first.name !== null) {
+            text = first.name + " (AS" + first.asn + ")";
+        }
+    }
+    text += DNS_KIND_TEXT[first.kind].tag;
+    const more = value.resolvers.length - 1;
+    if (more === 1) {
+        text += " + 1 more network";
+    } else if (more > 1) {
+        text += " + " + more + " more networks";
+    }
+    let clue = DNS_KIND_TEXT[first.kind].clue;
+    if (value.subnet) {
+        clue += SUBNET_CLUE;
+    }
+    return { text: text, clue: clue };
+}
+
+// Whether the reading calls for the encrypted-DNS fix: the provider's resolver sees
+// every lookup, and a passed-on subnet tells other servers roughly where you are
+export function dnsNeedsFix(value) {
+    if (value === null || value.status !== "found") {
+        return false;
+    }
+    if (value.subnet) {
+        return true;
+    }
+    for (const item of value.resolvers) {
+        if (item.kind === "provider") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The DNS resolver line: "checking" or pending until the answer arrives
+function dnsLine(reading) {
+    if (reading.state !== "visible" || reading.value === null) {
+        return line("dns", "DNS resolver", "Any site", reading, "", null);
+    }
+    const shown = dnsText(reading.value);
+    const item = line("dns", "DNS resolver", "Any site", reading, shown.text, null);
+    item.clue = shown.clue;
+    return item;
+}
+
+// Lines left out of the bloom's counts, whatever their state
+const NOT_IN_BLOOM = new Set(["dns"]);
+
+// The fixed list of 22 lines, in page order. Lines are grouped by observer, so a new
 // line goes inside its group, not at the end.
 export function buildLines(signals) {
     return [
         // every server you connect to sees these, so they lead the "Any site" group
         ipLine("ipv4", "IPv4 address", signals.ipv4, "your network and rough location"),
         ipLine("ipv6", "IPv6 address", signals.ipv6, "an address block that belongs to your network alone"),
+        dnsLine(signals.dns),
         osBrowserLine(signals.os, signals.browser),
         line("timezone", "Timezone", "Any site", signals.timezone,
             signals.timezone.value, "roughly where you are"),
@@ -334,12 +411,12 @@ export function buildLines(signals) {
     ];
 }
 
-// The bloom's total: every line except placeholders. A pending line isn't really
-// hidden, so counting it would shrink every visitor's bloom for no reason.
+// The bloom's total: every line except placeholders and the DNS line. A pending line
+// isn't really hidden, so counting it would shrink every visitor's bloom for no reason.
 export function countReal(lines) {
     let count = 0;
     for (const item of lines) {
-        if (item.state !== "pending") {
+        if (item.state !== "pending" && !NOT_IN_BLOOM.has(item.id)) {
             count += 1;
         }
     }
@@ -350,7 +427,7 @@ export function countReal(lines) {
 export function countVisible(lines, previewHidden) {
     let count = 0;
     for (const item of lines) {
-        if (item.state === "visible" && !previewHidden.has(item.id)) {
+        if (item.state === "visible" && !previewHidden.has(item.id) && !NOT_IN_BLOOM.has(item.id)) {
             count += 1;
         }
     }
@@ -410,6 +487,11 @@ const FIXES = {
         title: "Stop WebRTC sharing your local address",
         how: "In uBlock Origin's settings, tick \"Prevent WebRTC from leaking local IP addresses\".",
         hides: ["webrtc"]
+    },
+    encryptedDns: {
+        title: "Use encrypted DNS",
+        how: "Turn on your browser's secure DNS (DNS over HTTPS) with a provider you trust, or set encrypted DNS for your whole device. Your lookups then go to that provider, encrypted, rather than through your network's resolver, and it doesn't pass on part of your address. A VPN also moves your lookups to its own resolver.",
+        hides: []
     },
     updateBrowser: {
         title: "Update your browser",
@@ -487,6 +569,8 @@ function lineRow(item) {
         row.appendChild(element("span", "tag-hidden", "hidden"));
     } else if (item.state === "pending") {
         row.appendChild(element("span", "tag-pending", "coming soon"));   // placeholder line
+    } else if (item.state === "checking") {
+        row.appendChild(element("span", "tag-pending", "checking…"));     // answer still on the way
     } else {
         row.appendChild(document.createTextNode(String(item.text)));
         if (item.state === "spoofed") {
@@ -501,7 +585,8 @@ function lineRow(item) {
 
 // Draws the lines into container, beside the flower, and everything else into below.
 // onPreview(count) runs on every toggle, even if the count stays the same: regrowing
-// the flower each time is deliberate.
+// the flower each time is deliberate. Returns the visible-line count for the bloom and
+// updateDns(reading), which redraws the DNS line and adds its fix when needed.
 export function renderReport(container, below, signals, onPreview) {
     const lines = buildLines(signals);
     const fixes = buildFixes(signals, lines);
@@ -542,10 +627,17 @@ export function renderReport(container, below, signals, onPreview) {
     }
 
     below.appendChild(element("h2", "", "Shrink your footprint"));
+    let nothingToFix = null;           // the "nothing to fix" note, removed if a fix arrives later
     if (fixes.length === 0) {
-        below.appendChild(element("p", "", "There's nothing to fix on this list."));
+        nothingToFix = element("p", "", "There's nothing to fix on this list.");
+        below.appendChild(nothingToFix);
     }
     for (const fix of fixes) {
+        addFix(fix);
+    }
+
+    // one fix block, with a preview box when the fix hides lines
+    function addFix(fix) {
         const block = element("div", "fix", "");
         block.appendChild(element("h3", "", fix.title));
         block.appendChild(element("p", "", fix.how));
@@ -569,5 +661,25 @@ export function renderReport(container, below, signals, onPreview) {
         below.appendChild(block);
     }
 
-    return countVisible(lines, new Set());
+    // the DNS answer arrived: redraw its row, and add the fix if it calls for one
+    function updateDns(reading) {
+        const index = lines.findIndex(function (item) {
+            return item.id === "dns";
+        });
+        const item = dnsLine(reading);
+        lines[index] = item;                       // previews keep using the current line
+        const row = lineRow(item);
+        rows.dns.replaceWith(row);
+        rows.dns = row;
+        if (dnsNeedsFix(reading.value) && !fixes.includes(FIXES.encryptedDns)) {
+            fixes.push(FIXES.encryptedDns);
+            if (nothingToFix !== null) {
+                nothingToFix.remove();             // there is something to fix now
+                nothingToFix = null;
+            }
+            addFix(FIXES.encryptedDns);
+        }
+    }
+
+    return { visible: countVisible(lines, new Set()), updateDns: updateDns };
 }

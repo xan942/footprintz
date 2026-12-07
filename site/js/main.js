@@ -29,6 +29,7 @@ let drawn = 0;               // how many of its writes are on screen so far
 let loopTimer = null;        // the running loop, so it can be stopped
 let reducedMotion = false;   // the visitor's preference, read on Generate
 let totalLines = 1;          // how many lines the report has; set on Generate
+let dnsCheck = null;         // the DNS answer still on the way, so a new Generate can cancel it
 
 // Draws the current plant's first `drawn` writes onto the current view, from a blank start.
 // Used after a view switch, so the new view picks up exactly where the old one was.
@@ -113,6 +114,10 @@ button.addEventListener("click", async function () {
     reportBox.textContent = "collecting...";
     summaryBox.textContent = "";
     clearInterval(loopTimer); // stops the previous flower, if there is one
+    if (dnsCheck !== null) {
+        dnsCheck.stop();      // the previous report's DNS check is no longer wanted
+        dnsCheck = null;
+    }
 
     try {
         const signals = await collectSignals();
@@ -122,9 +127,21 @@ button.addEventListener("click", async function () {
         totalLines = countReal(buildLines(signals)); // the bloom uses the share of lines visible; placeholders don't count
 
         // a preview toggle regrows the same plant type at the new size
-        const visibleLines = renderReport(reportBox, summaryBox, signals, function (previewCount) {
+        const report = renderReport(reportBox, summaryBox, signals, function (previewCount) {
             showFlower(traits, previewCount);
         });
+        const visibleLines = report.visible;
+
+        // the DNS line fills in later; it doesn't change the flower
+        const check = signals.dnsCheck;
+        dnsCheck = check;
+        if (check.result !== null) {
+            check.result.then(function (reading) {
+                if (reading !== null && dnsCheck === check) {   // not cancelled or replaced
+                    report.updateDns(reading);
+                }
+            });
+        }
 
         // a screen reader can't read ASCII art or a canvas, so the labels describe it
         artBox.setAttribute("aria-label", "A flower grown from your browser's footprint.");

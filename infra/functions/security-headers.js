@@ -22,7 +22,7 @@ var CSP = [
     "style-src 'self'",
     "font-src 'self'", // fonts/JetBrainsMono-Regular.woff2; default-src 'none' would block it
     "img-src 'self' data: blob:",
-    "connect-src 'self' https://ipv4.footprintz.fyi", // the IPv4 line fetches ipv4.footprintz.fyi/ip
+    "connect-src 'self' https://ipv4.footprintz.fyi https://*.dns.footprintz.fyi", // the IPv4 line fetches ipv4.footprintz.fyi/ip; the DNS line looks up a random name under dns.footprintz.fyi
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",

@@ -26,6 +26,7 @@
     <ul>
       <li>Your public IPv4 and IPv6 addresses, which this site echoes back to your browser so the report can show them (they are never stored, and don't affect your flower)</li>
       <li>What the network side of your visit shows, which this site's server reads from your connection and sends back: your network's name and number, whether it's a Tor exit or a hosting network, a rough location guessed from your IP address, and the encryption and HTTP versions your browser used (never stored; they don't affect your flower, only the pot it grows in). See "The network lines" below</li>
+      <li>Which DNS resolver looks up names for you: the page looks up a random test name, and this site's server reports which network's resolver asked for it (never stored; it doesn't affect your flower or its pot). See "The DNS line" below</li>
       <li>Operating system and browser name</li>
       <li>Timezone</li>
       <li>Date and number formats (12- or 24-hour clock, decimal separator)</li>
@@ -46,7 +47,7 @@
     <p>Your flower is also shaped by a random number made in your browser for each growth, so no two are the same.</p>
 
     <h2>What leaves your browser</h2>
-    <p>Nothing you see in the report. The ad-blocker check asks this site for two empty files, the IP lines ask this site for your address twice, once at footprintz.fyi and once at ipv4.footprintz.fyi, which only answers over IPv4, and the network lines ask footprintz.fyi/signals/v1 once; none of these requests carry any results. The WebRTC check uses no outside server, and the page loads nothing from any other site.</p>
+    <p>Nothing you see in the report. The ad-blocker check asks this site for two empty files, the IP lines ask this site for your address twice, once at footprintz.fyi and once at ipv4.footprintz.fyi, which only answers over IPv4, the network lines ask footprintz.fyi/signals/v1 once, and the DNS line looks up one random name under dns.footprintz.fyi and then asks footprintz.fyi/signals/v1/dns about it every few seconds for up to 100 seconds; none of these requests carry any results. The WebRTC check uses no outside server, and the page loads nothing from any other site.</p>
 
     <h2>The network lines</h2>
     <p>When you click Generate, the page asks this site's server at /signals/v1 what it can see of your visit. Amazon CloudFront, which delivers the site, passes the server your IP address, your network's number, its location guess for that address, and how your browser connected (TLS and HTTP versions). The server turns these into the three network lines and sends them straight back. It uses your IP address only to tell IPv4 from IPv6 and to check it against the list of Tor exits, then forgets it. It keeps nothing about the request.</p>
@@ -59,6 +60,13 @@
     <p>A hosting network usually means a VPN, a proxy or a server, but a VPN or proxy run from someone's home looks like any other home connection, and a mobile carrier's shared addresses can put the location guess in another city.</p>
     <p>The server's web log records only the time, the page asked for, the response code, its size and how long it took: no IP address and no browser details. It's kept for 7 days.</p>
 
+    <h2>The DNS line</h2>
+    <p>When you click Generate, your browser makes up a random name, such as 3f9c….dns.footprintz.fyi, and tries to open it. The name doesn't exist, so nothing loads, but to find that out your device asks a DNS resolver (usually your network provider's, or a service like Cloudflare or Google if you've chosen one), and that resolver asks Amazon Route 53, which answers for dns.footprintz.fyi. The random name isn't linked to you, your browser or anything else on the page.</p>
+    <p>Route 53 writes each question it receives to a log: the name, the time, the resolver's IP address and, if the resolver passed it on, a shortened part of your own address (EDNS Client Subnet). The log is kept by Amazon CloudWatch for 1 day, then deleted.</p>
+    <p>While the page is asking, a small program on this site's server reads the last few minutes of that log, finds your random name, and keeps only which networks the resolvers belong to and whether any passed on part of your address. It holds this in memory for 5 minutes and never writes it anywhere. The page shows the network's name, never the resolver's address or your address.</p>
+    <p>To name the networks, the server uses the IP-to-network table from <a href="https://iptoasn.com/">iptoasn.com</a> (public domain), downloaded once a day, and a short list of well-known public resolvers kept by hand. Neither is sent anything about you.</p>
+    <p>If your browser uses its own encrypted DNS, the resolver shown is that service, which is correct: it's the one that sees the names you look up.</p>
+
     <h2>The Pachinko scoreboard</h2>
     <p>If you play <a href="/pachinko/">Pachinko</a> and submit a score, the site stores three things: the initials you enter, your score, and the time it was saved. Nothing else, so no IP address and no browser details. Entries appear on the public top 10 and are kept until removed by hand. If you skip the initials, nothing is stored.</p>
     <h2>Hosting</h2>
@@ -66,7 +74,7 @@
 
     <h2>Changes</h2>
     <p>This page describes what the site does today, and it will be updated before that changes.</p>
-    <p class="note">Last updated 2026-12-06.</p>
+    <p class="note">Last updated 2026-12-07.</p>
     <p><a href="index.html">back to footprintz</a></p>
   </main>
 </body>

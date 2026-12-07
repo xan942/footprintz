@@ -3,17 +3,19 @@
 // Runs only when the visitor clicks Generate. Nothing is sent anywhere: the only
 // requests go to our own site (the ad-blocker check's two empty files; /ip on
 // footprintz.fyi and ipv4.footprintz.fyi, which answer with the visitor's address;
-// and /signals/v1, which answers with what the network side of the visit shows)
-// and carry no results.
+// /signals/v1, which answers with what the network side of the visit shows; and a
+// random name under dns.footprintz.fyi plus /signals/v1/dns, for the DNS resolver
+// line) and carry no results.
 // No reader here may trigger a permission prompt.
 //
 // Every signal comes back in the same shape:
 //   { value, state, clue }
 //   value: what the browser reported (null when hidden)
-//   state: "visible" | "hidden" | "spoofed" | "pending"
+//   state: "visible" | "hidden" | "spoofed" | "pending" | "checking"
 //   clue:  one sentence explaining a hidden, spoofed or pending state (null when visible)
 //   "pending" marks a line with nothing to show yet: the IP and server lines, when
 //   /ip or /signals/v1 can't be checked (the local dev server, a failure or a timeout).
+//   "checking" marks the DNS resolver line while its answer is still on the way.
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -864,6 +866,161 @@ async function readServer() {
     };
 }
 
+// ── DNS resolver ─────────────────────────────────────────────────────────
+// The page looks up a random one-time name under dns.footprintz.fyi. The name doesn't
+// exist, so the request fails, but the lookup reaches Route 53, which logs which
+// resolver asked. /signals/v1/dns then answers with that resolver's network. The log
+// takes 20–50 s to arrive, so the report doesn't wait: the line starts as "checking"
+// and main.js fills it in when the answer comes. Like the IP lines, it stays out of
+// the genome.
+
+const DNS_ZONE = "dns." + LIVE_HOST;                              // the zone that only logs
+const DNS_KINDS = ["provider", "public", "other", "unknown"];   // the resolver kinds the API can send
+const DNS_STATUSES = ["waiting", "found", "none"];              // the statuses it can send with a 200
+const DNS_FIRST_POLL_MS = 10000;                                 // the log is never faster than ~18 s
+const DNS_POLL_MS = 3000;                                        // between polls
+const DNS_GIVE_UP_MS = 100000;                                   // stop asking after 100 s
+const DNS_EXTRA_POLLS = 2;                                       // after "found", poll twice more: another resolver may arrive late
+
+// 16 random bytes as 32 lowercase hex characters
+function dnsToken() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    let hex = "";
+    for (const byte of bytes) {
+        hex += byte.toString(16).padStart(2, "0");
+    }
+    return hex;
+}
+
+// Waits ms, or less if cancel fires; never rejects
+function pause(ms, cancel) {
+    return new Promise(function (resolve) {
+        const timer = setTimeout(resolve, ms);
+        cancel.addEventListener("abort", function () {
+            clearTimeout(timer);
+            resolve();
+        }, { once: true });
+    });
+}
+
+// Checks one /signals/v1/dns answer: { status, resolvers: [{ asn, name, kind }], subnet },
+// or null if it isn't the expected shape. Resolvers with a bad number or kind are dropped.
+export function parseDnsAnswer(data) {
+    if (typeof data !== "object" || data === null || Array.isArray(data)) {
+        return null;
+    }
+    const status = oneOf(data.status, DNS_STATUSES);
+    if (status === null || !Array.isArray(data.resolvers)) {
+        return null;
+    }
+    const resolvers = [];
+    for (const item of data.resolvers.slice(0, 4)) {            // the API sends at most 4
+        if (typeof item !== "object" || item === null) {
+            continue;
+        }
+        // AS numbers are whole numbers up to 4294967295; 0 means the address wasn't in the list
+        if (!Number.isInteger(item.asn) || item.asn < 0 || item.asn > 4294967295) {
+            continue;
+        }
+        const kind = oneOf(item.kind, DNS_KINDS);
+        if (kind === null) {
+            continue;
+        }
+        resolvers.push({ asn: item.asn, name: serverText(item.name, 100), kind: kind });
+    }
+    return { status: status, resolvers: resolvers, subnet: data.subnet === true };
+}
+
+// Asks /signals/v1/dns once. Returns the checked answer, or null on any failure
+// (a 503 from the server, a timeout, an error or an unexpected answer).
+async function fetchDns(token, cancel) {
+    const controller = new AbortController();
+    const timer = setTimeout(function () {
+        controller.abort();                                     // one poll may take 5 s at most
+    }, 5000);
+    const stop = function () {
+        controller.abort();                                     // Generate was pressed again
+    };
+    cancel.addEventListener("abort", stop, { once: true });
+    try {
+        const response = await fetch("/signals/v1/dns?t=" + token, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) {
+            return null;
+        }
+        return parseDnsAnswer(await response.json());
+    } catch (error) {
+        return null;                                            // network error, timeout, or not JSON
+    } finally {
+        clearTimeout(timer);
+        cancel.removeEventListener("abort", stop);
+    }
+}
+
+// Polls until the answer is settled, and returns the line's final reading, or null
+// if the check was cancelled.
+async function pollDns(token, cancel) {
+    const started = Date.now();
+    let found = null;                                           // the latest "found" answer
+    let extra = 0;                                              // polls since the first "found"
+    await pause(DNS_FIRST_POLL_MS, cancel);
+    while (!cancel.aborted) {
+        const answer = await fetchDns(token, cancel);
+        if (cancel.aborted) {
+            return null;
+        }
+        if (answer !== null && answer.status === "found") {
+            found = answer;
+            extra += 1;
+            if (extra > DNS_EXTRA_POLLS) {
+                break;
+            }
+        } else if (answer !== null && answer.status === "none") {
+            break;                                              // the server gave up waiting
+        } else if (answer === null && found === null) {
+            return signal({ status: "failed", resolvers: [], subnet: false }, "visible", null);
+        }
+        if (Date.now() - started > DNS_GIVE_UP_MS) {
+            break;
+        }
+        await pause(DNS_POLL_MS, cancel);
+    }
+    if (cancel.aborted) {
+        return null;
+    }
+    if (found !== null) {
+        return signal(found, "visible", null);
+    }
+    return signal({ status: "none", resolvers: [], subnet: false }, "visible", null);
+}
+
+// Starts the DNS check. Returns the line's first reading, a promise of its final
+// reading (null on the dev server), and stop(), which cancels it.
+function startDnsCheck() {
+    if (location.hostname !== LIVE_HOST) {
+        return { reading: signal(null, "pending", "Shown on the live site."), result: null, stop: function () {} };
+    }
+    const token = dnsToken();
+    const controller = new AbortController();
+
+    // the lookup itself: it always fails (the name doesn't exist), and that's fine
+    const lookup = new AbortController();
+    setTimeout(function () {
+        lookup.abort();                                         // don't leave it hanging
+    }, 10000);
+    fetch("https://" + token + "." + DNS_ZONE + "/", {
+        mode: "no-cors", cache: "no-store", credentials: "omit", signal: lookup.signal
+    }).catch(function () {});
+
+    return {
+        reading: signal(null, "checking", "Checking which DNS resolver looked up a test name: this takes about 30–45 s."),
+        result: pollDns(token, controller.signal),
+        stop: function () {
+            controller.abort();
+        }
+    };
+}
+
 // ── Entry point ──────────────────────────────────────────────────────────
 
 // Reads every signal. The quick ones run first; the slow ones then run at the same
@@ -871,6 +1028,7 @@ async function readServer() {
 // usually about 1 s, but up to about 5 s if an IP lookup or the server signals hit their 5 s limit
 // (the ad-blocker check's own worst case is about 4 s: two files, 2 s each).
 export async function collectSignals() {
+    const dns = startDnsCheck();        // first, so the lookup starts as early as possible
     const ua = navigator.userAgent;
     const browser = readBrowser(ua);
     const timezone = readTimezone();
@@ -885,6 +1043,7 @@ export async function collectSignals() {
     return {
         ipv4: slow[5],
         ipv6: slow[6],
+        dns: dns.reading,               // "checking" until main.js fills it in
         os: readOs(ua),
         browser: browser,
         timezone: timezone,
@@ -905,6 +1064,7 @@ export async function collectSignals() {
         network: server.network,
         location: server.location,
         connection: server.connection,
-        pot: server.pot                 // not a report line: the values the pot is drawn from
+        pot: server.pot,                // not a report line: the values the pot is drawn from
+        dnsCheck: dns                   // not a report line: the DNS answer still on the way
     };
 }
