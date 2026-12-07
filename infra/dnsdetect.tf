@@ -62,3 +62,18 @@ resource "aws_route53_query_log" "dns" {                                        
   cloudwatch_log_group_arn = aws_cloudwatch_log_group.dns.arn                   # into the log group above
   depends_on               = [aws_cloudwatch_log_resource_policy.dns_query_log] # Route 53 checks it may write before accepting
 }                                                                               # end of the query logging config
+
+# ── Read access for the origin ───────────────────────────────────────────────────
+
+data "aws_iam_policy_document" "origin_dnslog" {                                            # what the origin role may do with the query log
+  statement {                                                                               # one rule
+    actions   = ["logs:FilterLogEvents"]                                                    # search the log's lines; no writes, no deletes
+    resources = [aws_cloudwatch_log_group.dns.arn, "${aws_cloudwatch_log_group.dns.arn}:*"] # this log group only, in both ARN forms
+  }                                                                                         # end of the rule
+}                                                                                           # end of the policy
+
+resource "aws_iam_role_policy" "origin_dnslog" {           # inline policy on the origin role
+  name   = "read-dns-query-log"                            # policy name
+  role   = aws_iam_role.origin.id                          # the role from security.tf
+  policy = data.aws_iam_policy_document.origin_dnslog.json # the policy above
+}                                                          # end of the inline policy

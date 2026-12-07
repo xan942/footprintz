@@ -1,0 +1,93 @@
+# Footprintz DNS log reader, installed as /etc/systemd/system/footprintz-dnslog.service
+# systemd allows no comments at the end of a line, so each comment sits above its setting.
+
+[Unit]
+# name shown in systemctl status
+Description=Footprintz DNS log reader (Unix socket, for the signals API)
+# wait until the network can actually reach AWS
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# the binary
+ExecStart=/usr/local/bin/footprintz-dnslog
+# restart it if it crashes, after 2 s
+Restart=on-failure
+RestartSec=2
+
+# Identity: its own system user (from sysusers.d), never root. Its group owns the
+# socket; the signals API joins that group to connect.
+User=footprintz-dnslog
+Group=footprintz-dnslog
+# can never gain privileges (no setuid tricks)
+NoNewPrivileges=yes
+# no Linux capabilities at all, and none handed in
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+# Filesystem
+# the whole OS is read-only to it, except its runtime directory below
+ProtectSystem=strict
+# creates /run/footprintz-dnslog owned by this user, removed when it stops
+RuntimeDirectory=footprintz-dnslog
+# owner full access, group may enter (to reach the socket), others nothing
+RuntimeDirectoryMode=0750
+# new files (the socket) never readable or writable by others
+UMask=0007
+# /home, /root and /run/user are invisible
+ProtectHome=yes
+# its own empty /tmp
+PrivateTmp=yes
+# no hardware devices, only /dev/null and friends
+PrivateDevices=yes
+
+# Kernel and system: no changes to anything outside itself
+# /proc/sys and /sys read-only
+ProtectKernelTunables=yes
+# can't load kernel modules
+ProtectKernelModules=yes
+# can't read the kernel log
+ProtectKernelLogs=yes
+# can't change cgroups
+ProtectControlGroups=yes
+# can't change the clock
+ProtectClock=yes
+# can't change the hostname
+ProtectHostname=yes
+# other processes are invisible in /proc, which shows process info only
+ProtectProc=invisible
+ProcSubset=pid
+# can't create containers or namespaces
+RestrictNamespaces=yes
+# no realtime scheduling
+RestrictRealtime=yes
+# can't create setuid files
+RestrictSUIDSGID=yes
+# can't switch execution mode
+LockPersonality=yes
+# no writable-and-executable memory (blocks injected code)
+MemoryDenyWriteExecute=yes
+
+# System calls: only what a normal service needs
+# only native (arm64) system calls
+SystemCallArchitectures=native
+# the standard service set, minus privileged calls
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+# a blocked call returns "permission denied" instead of killing the process
+SystemCallErrorNumber=EPERM
+
+# Network: outbound HTTPS to CloudWatch Logs, the metadata service, and DNS through
+# the local resolver. The Logs endpoint's addresses change, so they can't be listed here.
+# IP sockets and local sockets only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Resources: a ceiling so a fault can't starve nginx or the SSM agent
+# 64 MB of memory at most
+MemoryMax=64M
+# 32 threads at most
+TasksMax=32
+
+[Install]
+# start at boot
+WantedBy=multi-user.target
