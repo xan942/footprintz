@@ -70,19 +70,30 @@ func TestParseHostingASNs(t *testing.T) {
 func TestParseTorExits(t *testing.T) {
 	s, err := parseTorExits(strings.NewReader(torDoc(torMinRelays,
 		`{"or_addresses":["[2001:67c:e60:c0c:192:42:116:54]:443","192.42.116.54:9001"],"exit_addresses":["192.42.116.54"]}`, // like the 2026-12-04 test exit
+		`{"or_addresses":["185.220.101.186:10186","[2a0b:f4c2:1::186]:10186"],"exit_addresses":["185.220.101.186"]}`,        // IPv6 exit traffic leaves from another address in its /64
 		`{"or_addresses":["not-an-address"],"exit_addresses":["999.1.1.1"]}`,                                                // junk addresses: skipped
 		`{"or_addresses":[]}`, // no exit_addresses field
 	)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	for _, a := range []string{"198.51.100.0", "2001:db8::1", "192.42.116.54", "2001:67c:e60:c0c:192:42:116:54", "::ffff:192.42.116.54"} {
+	for _, a := range []string{"198.51.100.0", "2001:db8::1", "192.42.116.54", "2001:67c:e60:c0c:192:42:116:54", "::ffff:192.42.116.54",
+		"2a0b:f4c2:1::1",                    // that relay's exit traffic: same /64 as its listed address
+		"2a0b:f4c2:1:0:ffff:ffff:ffff:ffff", // last address in that /64
+	} {
 		if !s.contains(netip.MustParseAddr(a)) {
 			t.Errorf("missing %s", a)
 		}
 	}
-	if s.contains(netip.MustParseAddr("203.0.113.9")) { // never listed
-		t.Error("unexpected 203.0.113.9")
+	for _, a := range []string{
+		"203.0.113.9",      // never listed
+		"185.220.101.1",    // IPv4 is matched exactly, never by block
+		"2a0b:f4c2:1:1::1", // the next /64 over
+		"2a0b:f4c2:2::1",   // a different block in the same network
+	} {
+		if s.contains(netip.MustParseAddr(a)) {
+			t.Errorf("unexpected %s", a)
+		}
 	}
 	for name, doc := range map[string]string{
 		"too few relays": torDoc(10),

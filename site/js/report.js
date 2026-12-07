@@ -305,8 +305,35 @@ const DNS_KIND_TEXT = {
 // The added clue when a resolver passed on part of the visitor's address
 const SUBNET_CLUE = " It also passed on part of your address (EDNS Client Subnet), so the sites' own DNS servers learn roughly where you are.";
 
-// The line's text and clue for a final reading
-export function dnsText(value) {
+// Behind a Tor exit or a hosting network (likely a VPN), lookups leave from there, so
+// "your provider" is the exit's or the VPN's network, and a passed-on subnet is its
+// address, not the visitor's. These replace the provider wording and the subnet clue.
+const VIA_TEXT = {
+    tor: {
+        providerTag: ", the Tor exit's resolver",
+        providerClue: "Tor looks up names at the exit relay, so this is the exit's resolver, not your network's.",
+        subnetClue: " It also passed on part of the Tor exit's address (EDNS Client Subnet), not yours."
+    },
+    hosting: {
+        providerTag: ", your VPN or server's resolver",
+        providerClue: "Your lookups leave from the hosting network you connect through, so its resolver handles them, not your home network's.",
+        subnetClue: " It also passed on part of that network's address (EDNS Client Subnet), not your home address."
+    }
+};
+
+// "tor" or "hosting" when the Network line says the visit came through one, else null
+export function viaKind(network) {
+    if (network.state !== "visible" || network.value === null) {
+        return null;
+    }
+    if (network.value.kind === "tor" || network.value.kind === "hosting") {
+        return network.value.kind;
+    }
+    return null;
+}
+
+// The line's text and clue for a final reading; via is viaKind's answer
+export function dnsText(value, via) {
     if (value.status === "failed") {
         return { text: "couldn't check", clue: "The check timed out or the server couldn't answer." };
     }
@@ -321,24 +348,32 @@ export function dnsText(value) {
             text = first.name + " (AS" + first.asn + ")";
         }
     }
-    text += DNS_KIND_TEXT[first.kind].tag;
+    let tag = DNS_KIND_TEXT[first.kind].tag;
+    let clue = DNS_KIND_TEXT[first.kind].clue;
+    if (via !== null && first.kind === "provider") { // the exit's or VPN's network, not the visitor's
+        tag = VIA_TEXT[via].providerTag;
+        clue = VIA_TEXT[via].providerClue;
+    }
+    text += tag;
     const more = value.resolvers.length - 1;
     if (more === 1) {
         text += " + 1 more network";
     } else if (more > 1) {
         text += " + " + more + " more networks";
     }
-    let clue = DNS_KIND_TEXT[first.kind].clue;
-    if (value.subnet) {
+    if (value.subnet && via !== null) {
+        clue += VIA_TEXT[via].subnetClue;
+    } else if (value.subnet) {
         clue += SUBNET_CLUE;
     }
     return { text: text, clue: clue };
 }
 
 // Whether the reading calls for the encrypted-DNS fix: the provider's resolver sees
-// every lookup, and a passed-on subnet tells other servers roughly where you are
-export function dnsNeedsFix(value) {
-    if (value === null || value.status !== "found") {
+// every lookup, and a passed-on subnet tells other servers roughly where you are.
+// Never behind a Tor exit or hosting network: the lookups already leave from there.
+export function dnsNeedsFix(value, via) {
+    if (value === null || value.status !== "found" || via !== null) {
         return false;
     }
     if (value.subnet) {
@@ -352,12 +387,13 @@ export function dnsNeedsFix(value) {
     return false;
 }
 
-// The DNS resolver line: "checking" or pending until the answer arrives
-function dnsLine(reading) {
+// The DNS resolver line: "checking" or pending until the answer arrives. network is
+// the Network line's reading, which changes the wording behind Tor or a VPN.
+function dnsLine(reading, network) {
     if (reading.state !== "visible" || reading.value === null) {
         return line("dns", "DNS resolver", "Any site", reading, "", null);
     }
-    const shown = dnsText(reading.value);
+    const shown = dnsText(reading.value, viaKind(network));
     const item = line("dns", "DNS resolver", "Any site", reading, shown.text, null);
     item.clue = shown.clue;
     return item;
@@ -373,7 +409,7 @@ export function buildLines(signals) {
         // every server you connect to sees these, so they lead the "Any site" group
         ipLine("ipv4", "IPv4 address", signals.ipv4, "your network and rough location"),
         ipLine("ipv6", "IPv6 address", signals.ipv6, "an address block that belongs to your network alone"),
-        dnsLine(signals.dns),
+        dnsLine(signals.dns, signals.network),
         osBrowserLine(signals.os, signals.browser),
         line("timezone", "Timezone", "Any site", signals.timezone,
             signals.timezone.value, "roughly where you are"),
@@ -666,12 +702,12 @@ export function renderReport(container, below, signals, onPreview) {
         const index = lines.findIndex(function (item) {
             return item.id === "dns";
         });
-        const item = dnsLine(reading);
+        const item = dnsLine(reading, signals.network);
         lines[index] = item;                       // previews keep using the current line
         const row = lineRow(item);
         rows.dns.replaceWith(row);
         rows.dns = row;
-        if (dnsNeedsFix(reading.value) && !fixes.includes(FIXES.encryptedDns)) {
+        if (dnsNeedsFix(reading.value, viaKind(signals.network)) && !fixes.includes(FIXES.encryptedDns)) {
             fixes.push(FIXES.encryptedDns);
             if (nothingToFix !== null) {
                 nothingToFix.remove();             // there is something to fix now
