@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	scoresPath = "/api/scores" // the one route so far
+	scoresPath = "/api/scores" // the scoreboard route
 	maxBody    = 1024          // largest POST body accepted, in bytes
 	topN       = 10            // how many scores GET returns
 )
@@ -44,6 +44,7 @@ type scoreStore interface {
 type app struct {
 	scores   scoreStore // the DynamoDB table (or a test fake)
 	maxScore int64      // plausibility cap from MAX_SCORE
+	weather  *openMeteo // Open-Meteo client for /api/weather
 }
 
 // main runs once per cold start: read settings, connect, then serve requests.
@@ -63,25 +64,37 @@ func main() {
 	a := &app{ // build the shared state
 		scores:   &dynamoScores{db: dynamodb.NewFromConfig(cfg), table: table}, // real storage
 		maxScore: maxScore,                                                     // the cap
+		weather:  newOpenMeteo(),                                               // weather client
 	}
 	lambda.Start(a.handle) // hand every request to a.handle, forever
 }
 
-// handle is the router: one path, two methods.
+// handle is the router: the scoreboard (GET, POST) and the weather (GET).
 func (a *app) handle(ctx context.Context, req events.LambdaFunctionURLRequest) (events.LambdaFunctionURLResponse, error) {
-	if req.RawPath != scoresPath { // any other path under /api/
-		return reply(404, errBody("not found")), nil // 404; nil = don't turn it into a Lambda error
+	method := req.RequestContext.HTTP.Method // GET, POST, …
+	switch req.RawPath {                     // which route
+	case scoresPath: // the scoreboard
+		switch method {
+		case "GET": // read the board
+			return a.getScores(ctx), nil // top 10
+		case "POST": // add an entry
+			return a.postScore(ctx, req), nil // validate and store
+		}
+		return notAllowed("GET, POST"), nil // PUT, DELETE, OPTIONS, HEAD, …
+	case weatherPath: // the weather page's data
+		if method == "GET" {
+			return a.getWeather(ctx, req), nil // IP guess or typed place
+		}
+		return notAllowed("GET"), nil // anything else
 	}
-	switch req.RequestContext.HTTP.Method { // GET, POST, or anything else
-	case "GET": // read the board
-		return a.getScores(ctx), nil // top 10
-	case "POST": // add an entry
-		return a.postScore(ctx, req), nil // validate and store
-	default: // PUT, DELETE, OPTIONS, HEAD, …
-		r := reply(405, errBody("method not allowed")) // 405
-		r.Headers["allow"] = "GET, POST"               // tell the client which methods work
-		return r, nil                                  // send it
-	}
+	return reply(404, errBody("not found")), nil // any other path under /api/; nil = don't turn it into a Lambda error
+}
+
+// notAllowed answers 405 and lists the methods the route takes.
+func notAllowed(allow string) events.LambdaFunctionURLResponse {
+	r := reply(405, errBody("method not allowed")) // 405
+	r.Headers["allow"] = allow                     // tell the client which methods work
+	return r
 }
 
 // getScores returns the top scores as a JSON array.

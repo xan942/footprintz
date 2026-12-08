@@ -96,7 +96,7 @@ resource "aws_lambda_function" "api" {                                          
   filename                       = data.archive_file.api.output_path              # the zip made above
   source_code_hash               = data.archive_file.api.output_base64sha256      # a new binary changes this, so apply uploads it
   memory_size                    = 128                                            # MB; the smallest size, plenty for this
-  timeout                        = 3                                              # seconds before Lambda stops a stuck request
+  timeout                        = 6                                              # seconds before Lambda stops a stuck request; room for two 2 s Open-Meteo calls
   reserved_concurrent_executions = 5                                              # at most 5 at once; needs the account limit raised (quota case)
 
   environment {                                   # settings the code reads at start-up
