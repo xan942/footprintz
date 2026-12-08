@@ -1,8 +1,8 @@
 // CloudFront Function (cloudfront-js-2.0), viewer request on the default behaviour.
 // 1. Sends www.footprintz.fyi/<path>?<query> to https://footprintz.fyi/<path>?<query>
 //    with a permanent redirect.
-// 2. Folder addresses (Pachinko, Phase 3): /pachinko gets a permanent redirect to
-//    /pachinko/, and any other path ending in "/" (except "/" itself, which
+// 2. Folder addresses: /pachinko and /weather get a permanent redirect to /pachinko/
+//    and /weather/, and any other path ending in "/" (except "/" itself, which
 //    default_root_object covers) is served from that folder's index.html.
 // Every other request passes through unchanged.
 
@@ -41,8 +41,8 @@ function handler(event) {
         return redirect("https://" + host.substring(4) + uri + queryString(request.querystring));
     }
 
-    if (uri === "/pachinko") {
-        return redirect("/pachinko/" + queryString(request.querystring));
+    if (uri === "/pachinko" || uri === "/weather") { // an app folder asked for without its slash
+        return redirect(uri + "/" + queryString(request.querystring)); // same address with the slash, query kept
     }
 
     if (uri.length > 1 && uri.charAt(uri.length - 1) === "/") {

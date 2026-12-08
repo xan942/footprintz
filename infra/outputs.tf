@@ -62,3 +62,8 @@ output "builds_bucket" {                                            # private bu
   description = "S3 bucket the origin server downloads builds from" # output description
   value       = aws_s3_bucket.builds.bucket                         # footprintz-origin-builds-…
 }                                                                   # end of the output
+
+output "weather_deploy_role_arn" {                                                          # the weather repo's deploy role
+  description = "Role the weather repo's workflow assumes (its secret AWS_DEPLOY_ROLE_ARN)" # what it is and where it goes
+  value       = aws_iam_role.weather_deploy.arn                                             # the role's full AWS name (ARN)
+}                                                                                           # end of the output

@@ -33,3 +33,10 @@ variable "pachinko_repo" {                         # declare a setting named pac
   type    = string                                 # it holds text
   default = "xan942@216507896/pachinko@1458449526" # the value: the game's repository, with its permanent IDs
 }                                                  # end of the setting
+
+# The weather repository, same immutable-subject form; it deploys only weather/. # what this setting is
+# Check with: gh api repos/xan942/weather/actions/oidc/customization/sub          # how to look the IDs up
+variable "weather_repo" {                         # declare a setting named weather_repo
+  type    = string                                # it holds text
+  default = "xan942@216507896/weather@1488152181" # the value: the weather page's repository, with its permanent IDs
+}                                                 # end of the setting

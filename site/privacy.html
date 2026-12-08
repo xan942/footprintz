@@ -69,12 +69,15 @@
 
     <h2>The Pachinko scoreboard</h2>
     <p>If you play <a href="/pachinko/">Pachinko</a> and submit a score, the site stores three things: the initials you enter, your score, and the time it was saved. Nothing else, so no IP address and no browser details. Entries appear on the public top 10 and are kept until removed by hand. If you skip the initials, nothing is stored.</p>
+
+    <h2>The weather page</h2>
+    <p>The <a href="/weather/">weather page</a> gets its forecast from this site, which asks <a href="https://open-meteo.com/">Open-Meteo</a> for it. If you haven't typed a place, the site uses the approximate location Amazon CloudFront works out from your IP address (the same city-level guess as the location line) and labels it as approximate. If you type a place, the site sends that name to Open-Meteo to find it. Open-Meteo is then sent only the coordinates, rounded to about 1 km, and never your IP address, because the request comes from this site, not your browser. Nothing is stored: the place and the coordinates are used for that one request and not logged.</p>
     <h2>Hosting</h2>
     <p>Like every website, this one can't reach you without your IP address. The site is hosted on Amazon CloudFront, which handles that address to deliver pages and to limit abusive traffic. CloudFront's access logging is turned off, so it keeps no record of your visit or your IP address. The IP address lines come from a small function at the edge that reads your address from the connection and sends it straight back; it is not written anywhere.</p>
 
     <h2>Changes</h2>
     <p>This page describes what the site does today, and it will be updated before that changes.</p>
-    <p class="note">Last updated 2026-12-07.</p>
+    <p class="note">Last updated 2026-12-08.</p>
     <p><a href="index.html">back to footprintz</a></p>
   </main>
 </body>
